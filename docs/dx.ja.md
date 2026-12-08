@@ -99,7 +99,7 @@ setDev(true); // または kanabun dev に任せる
 します。ESLint プラグインでは **ありません** ── ESLint(とそのプラグイン群)は外部依存であり、
 kanabun は **依存ゼロ** で出荷するので、採用すれば創設時の制約を破ります。代わりに linter は
 CLI / Bun レイヤー(`packages/cli/src/lint.ts`)に置き、型チェックで既に頼っている
-**TypeScript パーサ**(固定版の `typescript` dev 依存。素の `import("typescript")` で取得)を
+**TypeScript パーサ**(固定版の `typescript` dev 依存=TypeScript 7 のネイティブパーサ。遅延読み込み)を
 再利用します。これならランタイム依存は増えません ── オプトインかつ開発時のみの作成支援ツール
 であって、フレームワークが依存するランタイムコンパイラではありません。
 
@@ -118,10 +118,17 @@ kanabun lint "src/**/*.tsx"  # glob を明示
   ファイルを列挙(`Bun.Glob`、`node_modules` は除外)し、`lintSource(source, file)` が TSX
   文字列を 1 本解析する ── 後者は export してあり、ルールはファイルシステム無しでフィクスチャ
   文字列から単体テストできる。診断の作法は `packages/cli/src/errors.ts` に倣う。
-- **パーサ。** TypeScript コンパイラ API を、素の `import("typescript")` で取得 ──
-  プロジェクトの固定版 `typescript` dev 依存に解決されるため、auto-install 頼みの賭けが
-  不要で、「TS は固定版の dev 依存」とも整合します(ランタイムには何も足さない)。各ファイルは
-  `ts.createSourceFile(…, ScriptKind.TSX)` でパース。
+- **パーサ。** プロジェクトの固定版 `typescript` dev 依存 ── auto-install 頼みの賭けが不要で、
+  「TS は固定版の dev 依存」とも整合し、ランタイムには何も足さない。TypeScript 7(ネイティブ
+  移植版)には **in-process のコンパイラ API が無い**:パーサはネイティブバイナリ内にあり、
+  そのサーバー API 経由で使う。そこで `lint` は 1 回の実行につきネイティブサーバーを **1 つだけ**
+  起動し(`typescript/unstable/async`)、対象ファイルをすべて純粋な構文解析用(`noLib`・
+  `noResolve` ── 与えたソース以外は読まない)の仮想ファイルシステム(`typescript/unstable/fs`)に
+  載せ、返ってきた `SourceFile` を `typescript/unstable/ast/is` のガードで走査する
+  (`forEachChild`・`getStart`・`getLineAndCharacterOfPosition` はノードのメソッド)。**async**
+  API を選んでいるのは意図的:sync API の通信路は Bun に無い Node 内部の stdout ハンドルを読む
+  ため Bun では動かないが、async API は動く。モジュールは遅延 import なので他のコマンドは読み込み
+  コストを払わず、`typescript` が無い・7 未満のときはインストールを促すメッセージを出す。
 - **目玉ルール `reactive-call-in-jsx`。** 各 JSX 子 / `on*` 以外の属性を走査し、その
   リアクティブ位置の式から、accessor 風の識別子・メンバアクセスを callee に持つ引数なし
   呼び出し(`count()`、`store.sig()`)を指摘。ネストしたアロー/関数の部分木はスキップ(既に
@@ -138,14 +145,22 @@ kanabun lint "src/**/*.tsx"  # glob を明示
 - **後続ルール。** `static-thunk`(シグナルを読まない `() => …` の子/属性 ── 無駄に遅延)と
   `on-handler-not-a-function`(§1 の `on*` 型付けで概ね吸収済み。素の JS 利用者向けに残す)。
 - **テスト。** フィクスチャ文字列をパースして検出を assert。リポジトリの 100% カバレッジ基準を
-  維持。新たなランタイム依存は増やさない。
-- **TS 7(ネイティブ `tsgo`)の見通し。** 効くのはセマンティックモード。`ts.createProgram` +
-  `TypeChecker` を駆動する=Go ネイティブ版が約10倍速にするチェッカー処理そのもので、
-  恩恵は本リポジトリではなく *利用者のコードベース規模* に比例する。シンタクティックモード
-  (AST のみ)はほぼ効かない ── パースは元々ボトルネックでなく対象ノードも少量。注意点:
-  この高速化を取りに行けるかは、ネイティブ移植版が in-process のコンパイラ API を提供する
-  かどうか次第。プレビューは `import("typescript")` ではなく API サーバー / LSP 寄りの方向。
-  よって **セマンティック** 改良を実装する際は、いまの固定 TS 6 を無理に使うのではなく、
-  ネイティブ API が安定してからその上に作る(今のシンタクティックルールはパーサのみ使用)。
-  差分を早期検知するため、非ブロッキングの `typecheck-next` CI
-  ジョブ(`@typescript/native-preview`)が既に tsgo を追跡している。
+  維持。新たなランタイム依存は増やさない。⚠️ `lint` / `lintSource` の Promise は直接 `await`
+  すること ── Bun の `expect(...).rejects` / `.resolves` に渡さない。ネイティブサーバーは子プロセスの
+  stdio 越しに動かしており、Bun の `expect` に渡した Promise は止まることがある:CLI の
+  `run(["lint"])` テストは毎回止まり、`.resolves` は同じプロセス内で先にセッションがあると止まった
+  (ただし全パターンではない)。根本原因は未特定。通常の `await`(CLI 自体が使う形)は `bun test`
+  の内外とも一度も止まっていない。
+- **既知の制約:タイムアウトが無い。** ネイティブサーバーがクラッシュ・起動失敗した場合は reject
+  され、`lint()` は `logs` で報告する。だが生きたまま応答しない場合は `kanabun lint` が待ち続ける
+  (CI ではジョブのタイムアウトまで)。打ち切るにはサーバーの子プロセスを kill する手段が要り、
+  それはクライアントが private に持っているだけ ── フォローアップ。サーバーの stderr は継承される
+  ので、ネイティブ側のクラッシュはトレースが端末に出る。
+- **TS 7(ネイティブ)の見通し。** TS 7.1 で `unstable/` プレフィックスが外れ(`typescript/async`・
+  `typescript/ast/is`・`typescript/fs` など)、仮想ファイルシステムの API も作り直される(`API`
+  コンストラクタに渡す `createVirtualFileSystem` から、`createSnapshot` にスナップショットごとに
+  渡す `createFileSystem(...)` へ)。7.1 が GA になり固定版を上げる際に変わるのは `lint.ts` の
+  読み込み・パース部分だけで、走査ロジックは変わらない。**セマンティックモード**(同じサーバー
+  API の `Checker` で callee の型を解決し `Accessor`/`Signal` だけ指摘 → 誤検知ほぼゼロ)が自然な
+  後続で、Go ネイティブ版が約10倍速にするチェッカー処理そのもの。恩恵は本リポジトリではなく
+  *利用者のコードベース規模* に比例する。

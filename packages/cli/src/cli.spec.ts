@@ -171,7 +171,16 @@ describe("run", () => {
       // A bad file in cwd → default `**/*.tsx` glob → findings printed + throw.
       await writeFile(join(dir, "bad.tsx"), "const A = () => <div>{count()}</div>;");
       process.chdir(dir);
-      await expect(run(["lint"])).rejects.toThrow(/lint reported problems/);
+      // Await the rejection directly rather than via `expect(...).rejects`: `lint`
+      // drives TypeScript 7's native server over child-process stdio, and handing
+      // such a promise to Bun's `expect().rejects`/`.resolves` can stall it (this
+      // test did, every time; root cause not identified). A plain `await` — what
+      // the CLI itself does — has never stalled.
+      const error = await run(["lint"]).then(
+        () => undefined,
+        (e: unknown) => e,
+      );
+      expect(String(error)).toMatch(/lint reported problems/);
       expect(logs.join("\n")).toContain("reactive-call-in-jsx");
 
       // Clean tree → "No lint problems found." and no throw.

@@ -156,8 +156,9 @@
   `reactive-call-in-jsx` が各 JSX 子 / `on*` 以外の属性を走査して指摘(ネストしたアロー/関数は
   既に遅延 thunk なのでスキップ、`on*` はイベント)。ESLint プラグインでは **ない**(ESLint は
   外部依存で、kanabun は依存ゼロ)── Bun レイヤーの第一級 `kanabun lint [globs]` コマンド
-  (`packages/cli/src/lint.ts`)で、固定版 `typescript` dev 依存を素の `import("typescript")` で
-  再利用(ランタイム依存ゼロ)。`file:line:col rule message` を報告し検出時は非ゼロ終了
+  (`packages/cli/src/lint.ts`)で、固定版 `typescript` dev 依存を再利用 ── TypeScript 7 では
+  サーバー API(`typescript/unstable/async`、1 回の実行につきサーバー 1 つ)経由でネイティブ
+  パーサを使う(ランタイム依存ゼロ)。`file:line:col rule message` を報告し検出時は非ゼロ終了
   (CI ゲート)。never-throw(`build`/`generate` と同型)。設計スケッチの *シンタクティック* 段階で、
   セマンティック(`TypeChecker` で誤検知ほぼゼロ)は記録済みの follow-up。オプトインかつ
   開発時のみの作成支援ツールで、ランタイムコンパイラではない。詳細は

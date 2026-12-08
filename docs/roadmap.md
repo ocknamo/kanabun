@@ -177,8 +177,9 @@ boundaries in [`decisions.md`](./decisions.md#islands--partial-hydration-phase-7
   arrows/functions, which are already deferred thunks; `on*` props are events).
   **Not** an ESLint plugin (ESLint is an external dependency; kanabun ships zero
   deps) — a first-party `kanabun lint [globs]` command in the Bun layer
-  (`packages/cli/src/lint.ts`), reusing the pinned `typescript` dev dep via a
-  plain `import("typescript")` (no runtime dep). Reports `file:line:col rule
+  (`packages/cli/src/lint.ts`), reusing the pinned `typescript` dev dep — on
+  TypeScript 7, its native parser via the server API (`typescript/unstable/async`,
+  one server per run; no runtime dep). Reports `file:line:col rule
   message`, exits non-zero on findings (a CI gate). Never throws (mirrors
   `build`/`generate`). It's the *syntactic* level from the design sketch;
   semantic accessor-type resolution (near-zero false positives via a

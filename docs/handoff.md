@@ -134,9 +134,16 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
   - **`join(root, "/")` は末尾セパレータを保持する**(`/srv/site/`)── `resolveWithin` の戻り値の同値比較に注意。
   - シェルの後始末に `pkill -f <パターン>` を使わない ── パターンが自分のコマンドラインにも一致して**自分ごと殺される**(exit 144)。PID を控えて `kill $PID`、または `lsof -ti tcp:<port>`。
 - **ツールチェーン固定(今セッション)**:
-  - **dev 依存は2つになった** ── `@types/bun`(`1.3.14`)に加え `typescript`(`6.0.2`)を固定版で `package.json` に追加。従来の `bunx tsc` オンデマンド取得(最新へ浮動)をやめ、再現性を確保。`bunx tsc` はローカル固定版を解決する。`bun.lock` も更新済み。ランタイムは依然ゼロ依存(これは dev 時のみの選択)。§1 や旧記述の「dev は `@types/bun` のみ」は古い。
-  - **Bun は `.bun-version`(`1.4.4`)で固定**。⚠️ `oven-sh/setup-bun@v2` は **`.bun-version` を自動では読まない** ── `bun-version-file: ".bun-version"` の明示指定が必須(これを忘れると `latest` に浮動する。前回ここを踏んだ)。CI 3 ジョブとも明示済み。
-  - **⚠️ `typecheck-next` ジョブは required status check に登録しないこと**。TS7 ネイティブ版(tsgo, `@typescript/native-preview`)の非ブロッキング canary(`continue-on-error: true`)。`continue-on-error` はワークフロー結論をブロックしないが、ブランチ保護の required checks に個別ジョブ名を入れるとセマンティクスが崩れる。本線は `verify`(固定 6.0.2)が真実。tsgo は `npx -y -p` で ad-hoc 実行=`package.json`/`bun.lock` を汚さない・preview は意図的に未ピン(upstream 追跡)。
+  - **dev 依存は2つになった** ── `@types/bun`(`1.3.14`)に加え `typescript`(現在は `7.0.2`。下記「TypeScript 7 へ移行」参照)を固定版で `package.json` に追加。従来の `bunx tsc` オンデマンド取得(最新へ浮動)をやめ、再現性を確保。`bunx tsc` はローカル固定版を解決する。`bun.lock` も更新済み。ランタイムは依然ゼロ依存(これは dev 時のみの選択)。§1 や旧記述の「dev は `@types/bun` のみ」は古い。
+  - **Bun は `.bun-version`(`1.4.4`)で固定**。⚠️ `oven-sh/setup-bun@v2` は **`.bun-version` を自動では読まない** ── `bun-version-file: ".bun-version"` の明示指定が必須(これを忘れると `latest` に浮動する。前回ここを踏んだ)。CI の全ジョブで明示済み。
+- **TypeScript 7 へ移行**:
+  - **`typescript` を `6.0.2` → `7.0.2`**(ネイティブ移植版が本体パッケージで GA)。プラットフォーム別バイナリを依存に持ち、bin は `tsc` のみ(`tsserver` は無い)。`bunx tsc --noEmit` はネイティブで高速。
+  - **非ブロッキングの `typecheck-next` canary(`@typescript/native-preview` の tsgo)は削除**。役目(GA へ向けた乖離の早期検知)は本線 `verify` が TS 7 を直接回すことで達成。
+  - **⚠️ TS 7 には in-process のコンパイラ API が無い**(`import("typescript")` の `.` は `lib/version.cjs` のみ)。パーサはネイティブバイナリ内で、サーバー API 経由でしか使えない。`kanabun lint` は `typescript/unstable/async` の `API` に仮想 FS(`typescript/unstable/fs` の `createVirtualFileSystem`)でソースを渡し、返った `SourceFile` を `typescript/unstable/ast/is` のガードで走査する形に移植済み(走査ロジック自体は不変)。`lint()` は対象ファイルを 1 スナップショットにまとめ、サーバー起動は 1 回。`noLib`/`noResolve` で純粋な構文解析に限定。
+  - **⚠️ sync API(`typescript/unstable/sync`)は Bun で動かない** ── 通信路が Node 内部の `stdout._handle.fd` を読むため。**async API は Bun 1.3.11 / 1.4.4 とも動く**。(2026-07 の初回調査では sync API しか試さず「サーバー API は Bun で動かない」と誤認し、一時は lint を停止する方針だった。)
+  - **⚠️ テストでは lint の Promise を Bun の `expect(...).rejects` / `.resolves` に渡さないこと** ── 止まることがある(テストがタイムアウトし、kill 時に Go 側が `context canceled` で panic を吐く)。再現条件:CLI の `run(["lint"])` を `expect().rejects` に渡すと毎回、`.resolves` は同一プロセスで先にセッションがあると止まる。ただし全パターンではなく、単純な子プロセス・`setImmediate`・動的 import の最小例では再現せず、**根本原因は未特定**。通常の `await` は `bun test` 内外とも一度も止まっていない(外で40回・内で90回連続)。`cli.spec.ts` の lint テストは `run(...).then(() => undefined, e => e)` で受けている。
+  - **既知の制約:lint のサーバー呼び出しにタイムアウトが無い**。クラッシュ・起動失敗は reject → `logs` に出るが、生きたまま無応答だと待ち続ける。子プロセスを kill する手段がクライアントの private にしか無いため、フォローアップ。
+  - **フォローアップ**:TS 7.1(現在 RC)で `unstable/` が外れ(`typescript/async` 等)、仮想 FS API も作り直される(`createSnapshot` に渡す `createFileSystem(...)`)。7.1 GA で固定版を上げる際は `lint.ts` の読み込み・パース部分だけ直す。詳細は `docs/dx.md` §4。
 
 - **`@kanabun/testing`(今セッション・Phase 8)**:
   - **DOM モックは `packages/testing/src/dom-mock.ts` へ移設**(公開境界 `files:["src"]` のためパッケージ横断の相対 import は出荷不可)。core/router の全 DOM 系 spec は `@kanabun/testing` から import する(tsconfig `paths` に追加済み)。手書きヘルパーは吸収済み: `tick`(4 spec のコピペ)/ 直下 `byTag` → `childByTag`(5 spec)/ todomvc のクエリツールキット → `queryAllByTag`/`hasClass`/`queryByClass`/`typeAndEnter` / router の `findTag` → `queryByTag`・`leftClick`。`router-test-utils.ts` には WindowLike フェイクだけが残る(カバレッジ除外継続)。

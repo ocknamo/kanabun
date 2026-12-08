@@ -112,7 +112,7 @@ ESLint (and its plugin ecosystem) is an external dependency, and kanabun ships
 **zero dependencies** — adopting it would break the founding constraint. Instead
 the linter lives in the CLI / Bun layer (`packages/cli/src/lint.ts`) and reuses
 the **TypeScript parser** the project already leans on for typechecking (the
-pinned `typescript` dev dep, loaded with a plain `import("typescript")`), so it
+pinned `typescript` dev dep — TypeScript 7's native parser, loaded lazily), so it
 adds no runtime dependency — it's opt-in, dev-only authoring tooling, not a
 runtime compiler the framework depends on.
 
@@ -133,11 +133,21 @@ failure comes back as a logged error, not a crash.
   `node_modules`) and `lintSource(source, file)` analyzes one TSX string — the
   latter is exported so the rules unit-test from fixture strings with no
   filesystem. Diagnostics style mirrors `packages/cli/src/errors.ts`.
-- **Parser.** The TypeScript compiler API via a plain `import("typescript")`
-  that resolves to the project's pinned `typescript` dev dependency — no
-  auto-install gamble, and consistent with "TS is a pinned dev dep" (it still
-  adds nothing to the runtime). Each file is parsed with
-  `ts.createSourceFile(…, ScriptKind.TSX)`.
+- **Parser.** The project's pinned `typescript` dev dependency — no
+  auto-install gamble, consistent with "TS is a pinned dev dep", adding nothing
+  to the runtime. TypeScript 7 (the native port) has **no in-process compiler
+  API**: the parser lives in the native binary and is reached through its server
+  API. So each `lint` run spawns **one** native server
+  (`typescript/unstable/async`), mounts every matched file in a virtual
+  filesystem (`typescript/unstable/fs`) configured for pure syntax (`noLib`,
+  `noResolve` — nothing outside the given sources is read), gets the parsed
+  `SourceFile`s back, and walks them with the guards from
+  `typescript/unstable/ast/is` (`forEachChild` / `getStart` /
+  `getLineAndCharacterOfPosition` are node methods). The **async** API is used on
+  purpose: the sync API's channel reads a Node-internal stdout handle that Bun
+  does not expose, so it fails under Bun, while the async one works. The modules
+  are imported lazily, so other commands never pay to load them, and a missing
+  or pre-7 `typescript` gets an install hint.
 - **Flagship rule — `reactive-call-in-jsx`.** Walk each JSX child / non-`on*`
   attribute and scan that reactive-position expression for a zero-arg call
   (`count()`, `store.sig()`) whose callee is an accessor-like identifier or
@@ -158,16 +168,27 @@ failure comes back as a logged error, not a crash.
   signal — needlessly lazy) and `on-handler-not-a-function` (largely subsumed by
   the typed `on*` props in §1, kept for plain-JS users).
 - **Tests.** Fixture sources as strings → parse → assert findings, held to the
-  repo's 100% line/function coverage bar; no new runtime dependency.
-- **TS 7 (native `tsgo`) outlook.** Semantic mode is the part that stands to
-  gain: it drives `ts.createProgram` + a `TypeChecker`, which is exactly the
-  checker workload the Go-native compiler accelerates (~10×), and the win scales
-  with the *consumer's* codebase, not this repo. Syntactic mode (AST-only) sees
-  little: parsing was never the bottleneck and the node count is tiny. Caveat:
-  capturing that speedup depends on the native port exposing a usable in-process
-  compiler API — the preview leans toward an API-server / LSP model rather than
-  `import("typescript")`. So when the **semantic** refinement lands, build it on
-  the native API once that has stabilised rather than forcing today's pinned TS 6
-  into it (today's syntactic rule uses only the parser). A
-  non-blocking `typecheck-next` CI job (`@typescript/native-preview`) already
-  tracks tsgo to surface divergence early.
+  repo's 100% line/function coverage bar; no new runtime dependency. ⚠️ Await a
+  `lint` / `lintSource` promise directly — don't hand it to Bun's
+  `expect(...).rejects` / `.resolves`. The native server is driven over
+  child-process stdio, and a promise passed to Bun's `expect` can stall: the CLI
+  `run(["lint"])` test did every time, and `.resolves` stalled after an earlier
+  session in the same process, though not in every arrangement. The root cause
+  is not identified. A plain `await` (what the CLI does) has never stalled, in or
+  out of `bun test`.
+- **Known limitation: no timeout.** A native server that crashes or cannot start
+  rejects, and `lint()` reports it in `logs`; one that stays alive but never
+  answers would leave `kanabun lint` waiting (in CI, until the job timeout).
+  Bounding it needs a way to kill the server's child process, which the client
+  only holds privately — a follow-up. The server's stderr is inherited, so a
+  native crash prints its trace to the terminal.
+- **TS 7 (native) outlook.** TS 7.1 drops the `unstable/` prefix
+  (`typescript/async`, `typescript/ast/is`, `typescript/fs`, …) and reshapes the
+  virtual-filesystem API (a per-snapshot `createFileSystem(...)` passed to
+  `createSnapshot`, instead of `createVirtualFileSystem` on the `API`
+  constructor). When 7.1 is GA and pinned, only the loading/parsing seam of
+  `lint.ts` changes; the walk does not. **Semantic mode** (resolve the callee's
+  type via the same server API's `Checker`, flag only `Accessor`/`Signal` calls →
+  near-zero false positives) is the natural follow-on and is exactly the checker
+  workload the Go-native compiler accelerates (~10×), scaling with the
+  *consumer's* codebase, not this repo.

@@ -8,21 +8,40 @@
  * reactive position — `{count()}` where `{count}` (or `{() => …}`) was meant —
  * which silently reads once and stops updating.
  *
- * It reuses the project's pinned `typescript` dev dependency, loaded lazily via
- * a dynamic `import("typescript")` (not a static import) for two reasons:
- *   - TypeScript is heavy (~1s to load), and only `lint` needs it — the other
- *     commands (`build`/`dev`/`create`/`generate`, even `--version`) reach this
- *     module through `index.ts`, so a static import would make every one of them
- *     pay that cost on startup;
+ * It reuses the project's pinned `typescript` dev dependency (TypeScript 7, the
+ * native port). TS 7 has **no in-process compiler API**: the parser lives in the
+ * native binary and is reached through its server API. So each run spawns one
+ * native server (`typescript/unstable/async`), hands it the sources through a
+ * virtual filesystem, gets the parsed `SourceFile`s back, and walks them with the
+ * guards from `typescript/unstable/ast/is`. The async API is used deliberately:
+ * the sync API's channel reads a Node-internal stdout handle that Bun does not
+ * expose, while the async one works under Bun.
+ *
+ * The modules are loaded lazily via dynamic `import(...)` (not static imports):
+ *   - only `lint` needs TypeScript — the other commands (`build`/`dev`/`create`/
+ *     `generate`, even `--version`) reach this module through `index.ts`, so a
+ *     static import would make every one of them pay to load it on startup;
  *   - `@kanabun/cli` deliberately does not list `typescript` as a dependency
  *     (it's a root *dev* dependency, not a CLI runtime dep), so the parser is
  *     required only when `lint` actually runs — a published CLI without
  *     TypeScript still runs every other command.
  * Like `build`/`generate`, `lint()` never throws; failures — including a missing
- * `typescript` (see {@link lintSource}) — come back as `logs`.
+ * or pre-7 `typescript` (see {@link loadTypeScript}) — come back as `logs`.
+ *
+ * Follow-up: TypeScript 7.1 drops the `unstable/` prefix (`typescript/async`,
+ * `typescript/ast/is`, …) and reshapes the virtual-filesystem API; only this
+ * module's loading/parsing seam changes then (see docs/dx.md §4).
  */
 import { relative, resolve } from "node:path";
-import type * as TS from "typescript";
+import type {
+  CallExpression,
+  Expression,
+  Node,
+  SourceFile,
+} from "typescript/unstable/ast";
+import type * as AstGuards from "typescript/unstable/ast/is";
+import type { API as TypeScriptServerAPI } from "typescript/unstable/async";
+import type { createVirtualFileSystem as CreateVirtualFileSystem } from "typescript/unstable/fs";
 import { errorMessages } from "./errors";
 
 /** A single lint problem at a source location. */
@@ -58,6 +77,26 @@ export interface LintResult {
 const RULE = "reactive-call-in-jsx";
 
 /**
+ * The slice of the TypeScript 7 API the linter needs: the native server client,
+ * the virtual filesystem it parses from, and the AST guards.
+ */
+export interface TypeScriptParser {
+  API: typeof TypeScriptServerAPI;
+  createVirtualFileSystem: typeof CreateVirtualFileSystem;
+  is: typeof AstGuards;
+}
+
+/** Load the TypeScript 7 modules the linter uses (see {@link TypeScriptParser}). */
+async function importTypeScript(): Promise<TypeScriptParser> {
+  const [server, fs, is] = await Promise.all([
+    import("typescript/unstable/async"),
+    import("typescript/unstable/fs"),
+    import("typescript/unstable/ast/is"),
+  ]);
+  return { API: server.API, createVirtualFileSystem: fs.createVirtualFileSystem, is };
+}
+
+/**
  * Mirror the DOM runtime's rule (`dom.ts` → `applyProp`): a prop named `on*`
  * (length > 2) is always an event listener, never a reactive thunk — so a call
  * in its value is correct, not a slip. Keeping this identical to the runtime
@@ -73,18 +112,19 @@ function isEventName(name: string): boolean {
  * Excludes calls whose callee is itself a call (`a()()`) or other shapes, where
  * intent is murkier — keeping false positives down for this syntactic rule.
  */
-function isAccessorLikeCallee(ts: typeof TS, callee: TS.Expression): boolean {
+function isAccessorLikeCallee(is: typeof AstGuards, callee: Expression): boolean {
   return (
-    ts.isIdentifier(callee) ||
-    ts.isPropertyAccessExpression(callee) ||
-    ts.isElementAccessExpression(callee)
+    is.isIdentifier(callee) ||
+    is.isPropertyAccessExpression(callee) ||
+    is.isElementAccessExpression(callee)
   );
 }
 
 /**
- * True when `error` is the module-resolution failure `import("typescript")`
- * raises when the dev dependency isn't installed. `@kanabun/cli` doesn't depend
- * on TypeScript itself (it's a dev-only dep), so a consumer can genuinely hit
+ * True when `error` is the module-resolution failure the `typescript` imports
+ * raise when the dev dependency isn't installed — or is older than 7, which has
+ * no `typescript/unstable/*` entry points (Bun reports both the same way).
+ * `@kanabun/cli` doesn't depend on TypeScript itself (it's a dev-only dep), so a consumer can genuinely hit
  * this — worth a tailored hint instead of a raw resolver error.
  *
  * Keyed off the `code` (`*MODULE_NOT_FOUND`) plus a `typescript`-specific message
@@ -104,61 +144,101 @@ export function isMissingTypeScript(error: unknown): boolean {
 }
 
 /**
- * Load the pinned `typescript` parser. When it isn't installed, throw a clear
- * "install it" hint rather than leaking the raw resolver error; any other import
- * failure is rethrown untouched. `importer` is injectable so the absent-/failed-
- * load paths are unit-testable without uninstalling TypeScript.
+ * Load the pinned `typescript` parser. When it isn't installed (or predates 7),
+ * throw a clear "install it" hint rather than leaking the raw resolver error;
+ * any other import failure is rethrown untouched. `importer` is injectable so
+ * the absent-/failed-load paths are unit-testable without uninstalling it.
  */
 export async function loadTypeScript(
-  importer: () => Promise<typeof TS> = () => import("typescript"),
-): Promise<typeof TS> {
+  importer: () => Promise<TypeScriptParser> = importTypeScript,
+): Promise<TypeScriptParser> {
   try {
     return await importer();
   } catch (error) {
     if (isMissingTypeScript(error)) {
       throw new Error(
-        "`kanabun lint` needs the `typescript` dev dependency to parse sources. " +
-          "Install it with `bun add -d typescript`.",
+        "`kanabun lint` needs the `typescript` dev dependency (version 7 or later) " +
+          "to parse sources. Install it with `bun add -d typescript@7`.",
       );
     }
     throw error;
   }
 }
 
+/** Virtual root the sources are mounted under for the native server. */
+const VIRTUAL_ROOT = "/kanabun-lint";
+
 /**
- * Analyze a single TSX source string and return its findings. Exposed (and used
- * by {@link lint}) so the rule can be unit-tested from fixture strings without
- * touching the filesystem. `fileName` is only used to label findings.
+ * Parse TSX sources with one native-server session, returning their
+ * `SourceFile`s in input order. Each source is mounted in a virtual filesystem
+ * under a synthetic name (labels are applied by the caller), and the project is
+ * configured for pure syntax: no default lib, no import resolution, so nothing
+ * outside the given strings is read. The server is always closed afterwards.
+ *
+ * Known limitation: no timeout. A server that crashes or fails to start rejects
+ * (and `lint()` logs it), but one that stays alive without answering would leave
+ * the call pending — and killing it needs the client's private child handle, so
+ * a bounded wait is a follow-up (see docs/dx.md §4).
+ */
+async function parseSources(
+  ts: TypeScriptParser,
+  sources: readonly string[],
+): Promise<SourceFile[]> {
+  const names = sources.map((_, i) => `${VIRTUAL_ROOT}/source-${i}.tsx`);
+  const tsconfig = `${VIRTUAL_ROOT}/tsconfig.json`;
+  const files: Record<string, string> = {
+    [tsconfig]: JSON.stringify({
+      compilerOptions: { jsx: "preserve", noLib: true, noResolve: true, types: [] },
+      files: names,
+    }),
+  };
+  // Drop a leading byte-order mark: the server counts it as a character, which
+  // would shift every reported column (and the quoted callee) on that line.
+  names.forEach((name, i) => (files[name] = sources[i]!.replace(/^\uFEFF/, "")));
+
+  const api = new ts.API({ cwd: VIRTUAL_ROOT, fs: ts.createVirtualFileSystem(files) });
+  try {
+    const snapshot = await api.updateSnapshot({ openProjects: [tsconfig] });
+    // The project and its files were created just above, so both lookups are
+    // invariants; a violation surfaces as a thrown error that `lint()` logs.
+    const program = snapshot.getProjects()[0]!.program;
+    return await Promise.all(
+      names.map(async (name) => (await program.getSourceFile(name))!),
+    );
+  } finally {
+    await api.close();
+  }
+}
+
+/**
+ * Analyze a single TSX source string and return its findings. Exposed so the
+ * rule can be unit-tested from fixture strings without touching the filesystem
+ * ({@link lint} shares the same parse/walk, batched over all matched files).
+ * `fileName` is only used to label findings.
  *
  * Note: unlike {@link lint}, this is not wrapped in the never-throw contract —
  * it rejects if the TypeScript parser can't be loaded (with an install hint when
- * `typescript` is simply absent — see {@link loadTypeScript}). Parsing itself
- * never throws: `createSourceFile` tolerates syntax errors, yielding a partial AST.
+ * `typescript` is absent or pre-7 — see {@link loadTypeScript}) or the native
+ * server fails. Syntax errors do not reject: the parser yields a partial AST.
  */
 export async function lintSource(
   source: string,
   fileName = "input.tsx",
 ): Promise<LintFinding[]> {
   const ts = await loadTypeScript();
-  const sf = ts.createSourceFile(
-    fileName,
-    source,
-    ts.ScriptTarget.Latest,
-    /* setParentNodes */ true,
-    ts.ScriptKind.TSX,
-  );
-  return collectFindings(ts, sf, fileName);
+  const [sf] = await parseSources(ts, [source]);
+  return collectFindings(ts.is, sf!, fileName);
 }
 
 /** Walk the AST and flag accessor calls sitting in JSX reactive positions. */
 function collectFindings(
-  ts: typeof TS,
-  sf: TS.SourceFile,
+  is: typeof AstGuards,
+  sf: SourceFile,
   fileName: string,
 ): LintFinding[] {
   const findings: LintFinding[] = [];
 
-  const report = (call: TS.CallExpression): void => {
+  const report = (call: CallExpression): void => {
     const callee = call.expression.getText(sf);
     const { line, character } = sf.getLineAndCharacterOfPosition(call.getStart(sf));
     findings.push({
@@ -180,45 +260,45 @@ function collectFindings(
   //   - a nested JSX element/fragment opens its own reactive positions (its
   //     children and attributes), which the main `visit` walk reaches on its
   //     own. Descending into it here would double-count those calls.
-  const scanReactive = (expr: TS.Expression): void => {
-    const walk = (node: TS.Node): void => {
+  const scanReactive = (expr: Expression): void => {
+    const walk = (node: Node): void => {
       if (
-        ts.isArrowFunction(node) ||
-        ts.isFunctionExpression(node) ||
-        ts.isJsxElement(node) ||
-        ts.isJsxFragment(node) ||
-        ts.isJsxSelfClosingElement(node)
+        is.isArrowFunction(node) ||
+        is.isFunctionExpression(node) ||
+        is.isJsxElement(node) ||
+        is.isJsxFragment(node) ||
+        is.isJsxSelfClosingElement(node)
       ) {
         return;
       }
       if (
-        ts.isCallExpression(node) &&
+        is.isCallExpression(node) &&
         node.arguments.length === 0 &&
-        isAccessorLikeCallee(ts, node.expression)
+        isAccessorLikeCallee(is, node.expression)
       ) {
         report(node);
       }
-      ts.forEachChild(node, walk);
+      node.forEachChild(walk);
     };
     walk(expr);
   };
 
-  const visit = (node: TS.Node): void => {
-    if (ts.isJsxExpression(node) && node.expression) {
+  const visit = (node: Node): void => {
+    if (is.isJsxExpression(node) && node.expression) {
       const parent = node.parent;
-      if (ts.isJsxAttribute(parent)) {
+      if (is.isJsxAttribute(parent)) {
         // An attribute value. Skip event props (`on*`), which are listeners.
-        const name = ts.isIdentifier(parent.name)
+        const name = is.isIdentifier(parent.name)
           ? parent.name.text
           : parent.name.getText(sf);
         if (!isEventName(name)) scanReactive(node.expression);
-      } else if (ts.isJsxElement(parent) || ts.isJsxFragment(parent)) {
+      } else if (is.isJsxElement(parent) || is.isJsxFragment(parent)) {
         // A child expression (`<div>{…}</div>`, `<>{…}</>`).
         scanReactive(node.expression);
       }
       // Other parents (e.g. a spread `{...x}`) are not reactive positions.
     }
-    ts.forEachChild(node, visit);
+    node.forEachChild(visit);
   };
   visit(sf);
 
@@ -238,16 +318,25 @@ export async function lint(options: LintOptions = {}): Promise<LintResult> {
   const findings: LintFinding[] = [];
   try {
     const seen = new Set<string>();
+    const labels: string[] = [];
+    const sources: string[] = [];
     for (const pattern of globs) {
       const glob = new Bun.Glob(pattern);
       for await (const match of glob.scan({ cwd, absolute: true })) {
         // node_modules is third-party; never lint it.
         if (match.includes("/node_modules/") || seen.has(match)) continue;
         seen.add(match);
-        const source = await Bun.file(match).text();
-        const rel = relative(cwd, match);
-        for (const f of await lintSource(source, rel)) findings.push(f);
+        labels.push(relative(cwd, match));
+        sources.push(await Bun.file(match).text());
       }
+    }
+    // Nothing matched: no need to load TypeScript or start the native server.
+    if (sources.length > 0) {
+      // One native-server session parses every file (starting it per file
+      // would multiply its startup cost by the file count).
+      const ts = await loadTypeScript();
+      const files = await parseSources(ts, sources);
+      files.forEach((sf, i) => findings.push(...collectFindings(ts.is, sf, labels[i]!)));
     }
     return { success: findings.length === 0, findings, logs: [] };
   } catch (error) {
