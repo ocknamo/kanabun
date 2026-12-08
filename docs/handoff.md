@@ -3,7 +3,7 @@
 > このファイルは作業の引き継ぎ用メモです(プロダクト文書ではないので日本語のみ)。
 > 規約は [`../CLAUDE.md`](../CLAUDE.md)、残作業は [`roadmap.md`](./roadmap.md) が一次情報。
 > ここは「いまの状態」と「今セッションで得た知見・落とし穴」に絞ります。
-> 最終更新: 2026-07-02 / 最終コミット: SSR serve 層(`kanabun serve` / `kanabun preview` + `serve`/`createSSRHandler`/`preview` API)で SSR/SSG サンプルのボイラープレート削減(ブランチ `claude/ssr-ssg-boilerplate-u40lxa`)。直前は Phase 7 アイランドのコア + `examples/islands` デモ(ブランチ `claude/phase-7-lrtmhg`)
+> 最終更新: 2026-07-12 / 最終コミット: **`@kanabun/testing` フォローアップ Stage 1+2**(残り spec ヘルパーの吸収 + `getBy*`/`queryBy*` 二層 API・`within`・`renderTest` 束縛クエリ)(ブランチ `claude/kanabun-testing-followup-fnx3iv`)。直前は Phase 8 `@kanabun/testing` 本体(PR #38)
 
 ## 1. いまどこにいるか
 
@@ -26,7 +26,7 @@
 - **Phase 7(前セッション)**: **エコシステムプリミティブ完了** ── `lazy()`(動的 import + `<Suspense>` 連携、モジュールは成功・失敗ともキャッシュ)/ `<Portal>`(別 DOM ノードへテレポート、所有は現在ツリー、2 コメントマーカー間を cleanup で除去)/ `<Dynamic>`(実行時ホスト、`component` は関数=リアクティブ規約)/ `<Head>`・`<Title>`(SSR head channel に乗る、`renderToString` は dispose 前に head を読む)。`packages/core/src/{lazy,portal,dynamic,head}.ts`。`dom.ts` は `normalize` を export、`server-dom.ts`/`dom-mock.ts` に `body` を追加。デモは `examples/primitives`。
 - **Phase 7(今セッション)**: **アイランドのコア完了** ── `packages/core/src/islands.ts`。`<Island name props>` はモジュールレベルのレジストリ(`registerIsland(name, Component)`)から引いてサーバで `<div data-island data-props>` に描画(props は属性へ JSON 直列化)。クライアントは `hydrateIslands({root?, registry?})` が `[data-island]` を走査(既定は `doc()` 全体)→ `data-props` を `JSON.parse`(無ければ `{}`)→ 同じレジストリで解決 → 各コンテナを `hydrate`。返り値は全アイランドを破棄する disposer。未登録 name は両側で throw。**レジストリ駆動を両側に**したのが設計判断(子で受け取らない=name → component 単一の真実、props は一度だけ)。登録モジュールはサーバ描画・クライアントエントリの両方から副作用 import する。`dom-mock.ts` に最小 `querySelectorAll`(属性セレクタのみ)を追加(テスト専用・カバレッジ除外)。**型安全な経路 `defineIslands({ Counter })`**(レビュー後のユーザー指摘#1で追加)── 型付きマップを受け取り、束ねた `<Island>`(`name` がマップのキーに制約=タイポはコンパイルエラー、`props` もコンポーネント別に型付く)/ `hydrateIslands`(マップを explicit registry として渡す)を返す。内部は同じ `lookup`/`hydrateIslands` 再利用=ランタイム一本、ファクトリは型のみ。`const` 型引数でリテラルキーを残すのが肝。型テストは islands.spec.ts「checks the name and props at compile time」(`@ts-expect-error`)。**ネストしたアイランドは元ツリーで検出→スキップ + dev 警告**(レビュー🟡#1)。デモは `examples/islands`(`defineIslands` 配線・SSR サーバ + 静的外殻 + 独立カウンター 2 つ)。playwright でクリック→増加を実機確認済み。
 - **Phase 7 アイランド単位バンドル分割(今セッション)**: **CLI `buildIslands` + core `hydrateIslandsLazy` 完了**。`packages/cli/src/islands.ts` の `buildIslands({ islands })` が各アイランドを個別エントリ + `splitting:true` でバンドル(共有コードは共有チャンクへ集約)+ **非バンドルの**ブートストラップ `islands.js`(名前→`import("./chunk.js")` を `hydrateIslandsLazy` に渡す素の ESM)を書き出す。実行時、ページに存在するアイランドのチャンクだけ取得。`core/src/islands.ts` に `hydrateIslandsLazy(loaders, {root?})`(`collectIslands` を `hydrateIslands` と共有、loader 欠落は dev 警告+スキップ、ロード後に dispose 済みなら mount しない)。`normalizeBase` は `packages/cli/src/paths.ts` に抽出して generate と共有。デモは `examples/islands/{counter,clock}.tsx`(default export)+ `serve-split.ts`(build→SSR→配信)。playwright で「Counter/Clock のチャンクだけ読まれる + 増加/時刻更新」を実機確認済み。**残る Phase 7**: 作成支援ツール(`kanabun lint`・dev オーバーレイ)。
-- **品質**: **383 テスト / 0 fail、全ソース 100% カバレッジ、`tsc` クリーン**。依存ゼロ(dev は `@types/bun` のみ)、`packages/{core,router}` はランタイム非依存を維持。
+- **品質**: **512 テスト / 0 fail、全ソース 100% カバレッジ、`tsc` クリーン**。依存ゼロ(dev は `@types/bun` + 固定版 `typescript` のみ)、`packages/{core,router,testing}` はランタイム非依存を維持。
 - **成果物**: `@kanabun/core`、`@kanabun/cli`(`create`/`dev`/`build`/**`generate`**)、**`@kanabun/router`**、`examples/{counter,todomvc,router,primitives,islands,ssr,ssg}`、VRT(スクショ回帰)ゲート、バイリンガル docs。
 
 ## 2. 必須ワークフロー(CLAUDE.md より)
@@ -47,8 +47,8 @@
 Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` href**・エラーバウンダリ・開発時警告・`on*` イベント + **要素ごとの属性**型付け・**`splitProps` タプル型**・SSR + ハイドレーション・**非同期(`resource`/`<Suspense>`)**・**SSG(`kanabun generate`)**・**CSS HMR** は **完了**。残るは(いずれも任意):
   - **状態保持 HMR** ── コンパイラ無しでは到達不可(非CSS編集は全リロードのまま)。
   - **Phase 7** ── **エコシステムプリミティブ(`lazy`・`<Portal>`・`<Dynamic>`・`<Head>`/`<Title>`)+ アイランドのコア(`<Island>`・`registerIsland`・`hydrateIslands`)は完了**(上記 §1、設計は `decisions.md`「Ecosystem primitives (Phase 7)」「Islands / partial hydration」)。**残り**: アイランド単位のバンドル分割(CLI ── ページに含まれるアイランドのチャンクだけを読む code-split + クライアントブートストラップ)/ 作成支援ツール ── **自前 linter(`kanabun lint`)** / **dev オーバーレイ**(`setWarnHandler` の消費側)。設計メモは `decisions.md`(アイランド)/ `dx.md`(linter、下記)。これらはコード未着手。
-  - **Phase 8** ── 重量級エコシステム(Phase 7 から先送り)。**SSR ストリーミング(`renderToStream`)**(eager 同期とは別の非同期描画経路 + チャンク縫合クライアントが要る)/ **リアクティブ store(`createStore`)**(プロキシベースのネスト store・パス単位細粒度更新)/ **`@kanabun/testing`**(リポジトリ内 DOM モック上の単体テスト補助、別パッケージ)。いずれも大物。
-  - **npm 公開**(`@kanabun/core`・`@kanabun/cli`)+ **バージョニング/リリース戦略** ── 未公開のため `create` は `^0.0.0` プレースホルダ。
+  - **Phase 8** ── 重量級エコシステム(Phase 7 から先送り)。**`@kanabun/testing` は完了、フォローアップ Stage 1+2(ヘルパー吸収・二層クエリ API)も完了**(下記 §「@kanabun/testing」)。残り: **SSR ストリーミング(`renderToStream`)**(eager 同期とは別の非同期描画経路 + チャンク縫合クライアントが要る)/ **リアクティブ store(`createStore`)**(プロキシベースのネスト store・パス単位細粒度更新)。いずれも大物。
+  - **npm 公開の残り**(`@kanabun/testing`)+ **バージョニング/リリース戦略** ── `@kanabun/core`・`@kanabun/cli`・`@kanabun/router` は 0.0.0 で公開済み。`@kanabun/testing` のみ未公開(レジストリ 404)で、配布スキル `spa-quickstart`(`plugins/kanabun/`)のテスト雛形手順 `bun add -d @kanabun/testing` は公開されるまで他リポジトリで失敗する。
   - **SSG 動的パラメータ**(`getStaticPaths` + ビルド時データ焼き込み)── Phase 6(SSG)の follow-up(`roadmap.md:76` / `decisions.md`)。
   - 軽微: dev サーバの `realpath` 二重 stat / `parseArgs` の `--a --b` 挙動 / router の VRT ベースライン commit(note のみ)。
 
@@ -65,8 +65,8 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
 - **`onMount`** は `queueMicrotask`(標準グローバル、ランタイム非依存OK)で「同期描画の後」に1回。owner を捕捉して `onCleanup` を効かせ、破棄済みならスキップ。
 - **`context` の遅延 thunk 罠**: Provider の関数子が **DOM を直接返す**場合は `insert`→`effect` が provider owner 配下で同期生成され context が効くが、子が **`<For>`/`<Show>` のような thunk を返す**と、その thunk は外側の `insert` の effect(= provider スコープ外)で後から走るため、何もしないと値が見えずデフォルトに落ちる。対策として Provider は「返り値が関数なら、呼ばれるたびに provider owner へ再突入(所有のみ・トラッキングは触らない)」するようラップしている。あわせて `createRoot` が親 owner を記録(`owner.owner = prevOwner`)するので `<For>` 行から上の Provider を辿れる。回帰テスト: `context.spec.ts` の「<For> rows resolve a Provider above the list」。
 - **テストの配置**: `*.spec.ts` は対象ソースと同じ階層に置く(例: `dom.spec.ts` は `packages/core/src/dom.ts` の隣)。専用の `test/` ディレクトリは廃止。
-- **カバレッジ**: `*.spec.ts` 自体は `coverageSkipTestFiles` で除外。`bunfig.toml` の `coveragePathIgnorePatterns` で `**/dom-mock.ts`(共有 DOM モック)と `**/examples/**` を除外。`build.ts` で `.map(String)` を使うのは、空配列時にユーザー関数が未実行=未カバレッジになるのを避けるため。
-- **`create` で生成したアプリは未公開のため `bun install` が通らない**(`@kanabun/core` `^0.0.0` プレースホルダ)。クイックスタートはリポジトリから実行する前提。npm 公開は TODO。
+- **カバレッジ**: `*.spec.ts` 自体は `coverageSkipTestFiles` で除外。`bunfig.toml` の `coveragePathIgnorePatterns` で `**/router-test-utils.ts`(router の WindowLike フェイク)と `**/examples/**` を除外。**DOM モックは除外しない** ── `@kanabun/testing` の製品コードとしてカバー対象(下記 §「@kanabun/testing」)。`build.ts` で `.map(String)` を使うのは、空配列時にユーザー関数が未実行=未カバレッジになるのを避けるため。
+- **`create` で生成したアプリは `bun install` が通る**(`@kanabun/core`・`@kanabun/cli` は 0.0.0 で npm 公開済み。実測確認)。残る未公開は `@kanabun/testing` のみ ── 公開後に `spa-quickstart` スキルのテスト雛形手順が他リポジトリで有効になる。
 - レビューサブエージェントは**セッション制限で中断することがある**。その場合は手動レビューで代替し、制限解除後に再実行した(透明性のため報告に明記する運用)。
 - **ルーターの `useParams`/`useLocation` は「関数の子」配下が前提**。`<Route>` の `component`/関数の子には params accessor を直接渡すので問題ないが、`useParams()` を読む子孫コンポーネントは **関数の子**(遅延)経由で構築しないと、即時の子は context のデフォルト(空オブジェクト)しか見えない ── core の context と同じ eager-children 制約。テストで固定済み(`router.spec.ts`「descendants read the matched params」は `() => jsx(Profile,{})`)。
 - **ルーターのテストは `window` 不要**。`createMemorySource` を `<Router source={…}>` に注入し、`src.go(path)` で popstate(back/forward)をシミュレートする。ブラウザソースは `WindowLike` を構造的に受けるので、`pushState` で内部 URL を更新する fake window を渡せば検証できる。デフォルト(`window` 解決)経路のカバーは `globalThis.window` に fake を置いてから source なしで `<Router>` を描画。
@@ -119,7 +119,7 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
   - **レジストリ駆動を両側に採用**(子で受け取らない)。設計メモの素朴版は `<Island>...children...>` で子をそのまま描くが、それだと name と子コンポーネントと props を 3 重に書いて同期させる羽目になる。`registerIsland(name, Component)` に一元化し、サーバは name で引いて描画・クライアントは同じ name でハイドレート・props は属性へ一度だけ。**登録モジュール(`examples/islands/islands.tsx`)を server と client の両エントリから副作用 import** しないと name が解決できない(共有チャネルはモジュールスコープのみ。所有権ツリーは境界で切れる)。
   - **`data-props` は属性なので `serialize` が `"` を `&quot;` にエスケープ**。ブラウザは HTML パース時に復号するので `getAttribute("data-props")` は元の JSON 文字列に戻り `JSON.parse` で通る。モック(`render` 経由)はエスケープせず生 JSON を格納するので、どちらの経路でも `JSON.parse` 一発で読める。
   - **`hydrateIslands` は `hydrate` をコンテナ(=`[data-island]` div)毎に呼ぶ**。`hydrate` は中身をクリアして再描画するので、サーバ HTML と同一バイトを再生成=フラッシュ無し。div 自体は残り中身だけ差し替わる。アイランドは**フラット**前提(登録コンポーネントが自身で `<Island>` を出さない)── ネストすると外側の再描画で内側のサーバ markup を壊す。
-  - **`dom-mock.ts` に最小 `querySelectorAll` を追加**(属性プレゼンスセレクタ `[name]` のみ対応。それ以外は throw)。テスト専用・カバレッジ除外(`coveragePathIgnorePatterns` の `**/dom-mock.ts`)。`hydrateIslands` の既定 root(`doc()`)分岐をカバーするため `MockDocument` にも(head+body を走査する)版を足した。
+  - **`dom-mock.ts` に最小 `querySelectorAll` を追加**(属性プレゼンスセレクタ `[name]` のみ対応。それ以外は throw)。テスト専用・カバレッジ除外(`coveragePathIgnorePatterns` の `**/dom-mock.ts`。**現在はモックごと `@kanabun/testing` へ移設・カバー対象**)。`hydrateIslands` の既定 root(`doc()`)分岐をカバーするため `MockDocument` にも(head+body を走査する)版を足した。
   - **`examples/islands` は SSR サーバ型**(`examples/ssr` と同型)で HTML エントリではない。見た目とハイドレーションは server を起動して playwright で実機確認(クリック→増加 0→1・100→102 を確認、検証のみ)。VRT は未追加。
 
 - **アイランド単位バンドル分割の落とし穴(今セッション)**:
@@ -134,13 +134,27 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
   - **`join(root, "/")` は末尾セパレータを保持する**(`/srv/site/`)── `resolveWithin` の戻り値の同値比較に注意。
   - シェルの後始末に `pkill -f <パターン>` を使わない ── パターンが自分のコマンドラインにも一致して**自分ごと殺される**(exit 144)。PID を控えて `kill $PID`、または `lsof -ti tcp:<port>`。
 - **ツールチェーン固定(今セッション)**:
-  - **dev 依存は2つ** ── `@types/bun`(`1.3.14`)に加え `typescript` を固定版で `package.json` に。従来の `bunx tsc` オンデマンド取得(最新へ浮動)をやめ、再現性を確保。`bunx tsc` はローカル固定版を解決する。`bun.lock` も更新済み。ランタイムは依然ゼロ依存(これは dev 時のみの選択)。§1 や旧記述の「dev は `@types/bun` のみ」は古い。
-  - **Bun は `.bun-version`(`1.3.11`)で固定**。⚠️ `oven-sh/setup-bun@v2` は **`.bun-version` を自動では読まない** ── `bun-version-file: ".bun-version"` の明示指定が必須(これを忘れると `latest` に浮動する。前回ここを踏んだ)。CI は明示済み。
-- **TypeScript 7 へアップデート(今セッション)**:
-  - **`typescript` を `6.0.2` → `7.0.2`(ネイティブ移植版が本体パッケージで GA)**。`package.json` / `bun.lock` 更新済み。プラットフォーム別バイナリを依存に持ち `type: module`、bin は `tsc` のみ(`tsserver` は消えた)。コア/CLI/router は `bunx tsc --noEmit`(高速)・全テスト・example ビルドとも緑。
-  - **⚠️ TS 7 は in-process の `import("typescript")` コンパイラ API を廃止した**。パーサはネイティブバイナリ内で、起動するサーバー API(`typescript/unstable/sync`)経由でしか使えない。AST の型/ガードは `typescript/unstable/ast(/is)` 配下、ノードのメソッド(`forEachChild`・`getStart`・`getLineAndCharacterOfPosition`)は残る。in-process の `createSourceFile` はもう無い。
-  - **`kanabun lint` は一時停止(移行保留、ユーザー承認済み)**。in-process パーサ前提の `reactive-call-in-jsx` が TS 7 で壊れるため、`lint()` は内部失敗(`LINT_UNAVAILABLE_ON_TS7` を logs に返し、誤 clean 判定はしない)、`lintSource()` は同メッセージで throw、CLI は「lint could not run」で非ゼロ終了。公開面(`lint`/`lintSource`/`formatFindings` と結果型)は温存し移植は drop-in。⚠️ **本環境ではサーバー API(tsgo 起動)が hang** したため、サーバー API 移植は動作検証できず未着手。移植方針は `docs/dx.md` §4「TS 7 の見通し」に記載(走査ロジックは不変、`SourceFile` 取得とガード呼び出しの差し替えのみ。代償は `lint` がサブプロセスを抱える点)。
-  - **非ブロッキング `typecheck-next` canary(`@typescript/native-preview` tsgo)は削除**。役目(GA へ向かう乖離の早期検知)は本線 `verify` が TS 7 を回すことで達成。CI は `verify` と `visual` の 2 ジョブに。
+  - **dev 依存は2つになった** ── `@types/bun`(`1.3.14`)に加え `typescript`(現在は `7.0.2`。下記「TypeScript 7 へ移行」参照)を固定版で `package.json` に追加。従来の `bunx tsc` オンデマンド取得(最新へ浮動)をやめ、再現性を確保。`bunx tsc` はローカル固定版を解決する。`bun.lock` も更新済み。ランタイムは依然ゼロ依存(これは dev 時のみの選択)。§1 や旧記述の「dev は `@types/bun` のみ」は古い。
+  - **Bun は `.bun-version`(`1.4.4`)で固定**。⚠️ `oven-sh/setup-bun@v2` は **`.bun-version` を自動では読まない** ── `bun-version-file: ".bun-version"` の明示指定が必須(これを忘れると `latest` に浮動する。前回ここを踏んだ)。CI の全ジョブで明示済み。
+- **TypeScript 7 へ移行**:
+  - **`typescript` を `6.0.2` → `7.0.2`**(ネイティブ移植版が本体パッケージで GA)。プラットフォーム別バイナリを依存に持ち、bin は `tsc` のみ(`tsserver` は無い)。`bunx tsc --noEmit` はネイティブで高速。
+  - **非ブロッキングの `typecheck-next` canary(`@typescript/native-preview` の tsgo)は削除**。役目(GA へ向けた乖離の早期検知)は本線 `verify` が TS 7 を直接回すことで達成。
+  - **⚠️ TS 7 には in-process のコンパイラ API が無い**(`import("typescript")` の `.` は `lib/version.cjs` のみ)。パーサはネイティブバイナリ内で、サーバー API 経由でしか使えない。`kanabun lint` は `typescript/unstable/async` の `API` に仮想 FS(`typescript/unstable/fs` の `createVirtualFileSystem`)でソースを渡し、返った `SourceFile` を `typescript/unstable/ast/is` のガードで走査する形に移植済み(走査ロジック自体は不変)。`lint()` は対象ファイルを 1 スナップショットにまとめ、サーバー起動は 1 回。`noLib`/`noResolve` で純粋な構文解析に限定。
+  - **⚠️ sync API(`typescript/unstable/sync`)は Bun で動かない** ── 通信路が Node 内部の `stdout._handle.fd` を読むため。**async API は Bun 1.3.11 / 1.4.4 とも動く**。(2026-07 の初回調査では sync API しか試さず「サーバー API は Bun で動かない」と誤認し、一時は lint を停止する方針だった。)
+  - **⚠️ テストでは lint の Promise を Bun の `expect(...).rejects` / `.resolves` に渡さないこと** ── ネイティブサーバーとの子プロセス stdio が、`expect` が Promise を待つ間止まりハングする(テストがタイムアウトし、Go 側が `context canceled` で panic を吐く)。通常の `await` は `bun test` 内外とも問題なし。`cli.spec.ts` の lint テストは `run(...).then(() => undefined, e => e)` で受けている。
+  - **フォローアップ**:TS 7.1(現在 RC)で `unstable/` が外れ(`typescript/async` 等)、仮想 FS API も作り直される(`createSnapshot` に渡す `createFileSystem(...)`)。7.1 GA で固定版を上げる際は `lint.ts` の読み込み・パース部分だけ直す。詳細は `docs/dx.md` §4。
+
+- **`@kanabun/testing`(今セッション・Phase 8)**:
+  - **DOM モックは `packages/testing/src/dom-mock.ts` へ移設**(公開境界 `files:["src"]` のためパッケージ横断の相対 import は出荷不可)。core/router の全 DOM 系 spec は `@kanabun/testing` から import する(tsconfig `paths` に追加済み)。手書きヘルパーは吸収済み: `tick`(4 spec のコピペ)/ 直下 `byTag` → `childByTag`(5 spec)/ todomvc のクエリツールキット → `queryAllByTag`/`hasClass`/`queryByClass`/`typeAndEnter` / router の `findTag` → `queryByTag`・`leftClick`。`router-test-utils.ts` には WindowLike フェイクだけが残る(カバレッジ除外継続)。
+  - **モックはカバレッジ対象に昇格**(bunfig の `**/dom-mock.ts` 除外を撤去)。その際 **`Style` クラスに明示コンストラクタが必要**だった ── フィールド初期化子だけだと暗黙コンストラクタが「未実行関数」になり Funcs < 100%(server-dom.ts の `Style` と同じ罠・同じ修正)。
+  - **パッケージは `bun:test` を import しない**(任意ランナーで動くランタイム非依存層)。よって beforeEach/afterEach は登録できず、フック配線は利用者側。`renderTest` は `document` 不在なら install→`dispose()` で復元、既設なら再利用・不干渉。**install は render より先**(レンダラは `globalThis.document` を遅延解決)。
+  - testing 自身の spec は「document なし」ケースを global の save/delete/restore で明示ガード(単一プロセス実行のため他 spec の document が残っている可能性がある)。`css` import・モジュールレベル副作用は禁止(pending スタイルレジストリ汚染、§4 SSR serve 層の項参照)。
+  - core の tarball(`files:["src"]`)には spec も同梱され、移行後は `@kanabun/testing` を参照するが、出荷コードから spec を import するものは無いので無害(decisions.md に明記)。
+
+- **`@kanabun/testing` フォローアップ Stage 1+2(今セッション)**:
+  - **Stage 1 = 残り spec ヘルパーの吸収**: `deferred()`(async/lazy spec のコピペ)/ `docHead()`・`docBody()`(portal・islands・head・css spec の手書きグローバルキャスト。document 未設置は `installDOM` を指して throw)/ `childById`・`queryById`(control-flow の `byId`)/ `styles()`・`ruleFor()`(css spec。**`ruleFor` は expect でなく「ちょうど 1 件でなければ throw」** ── パッケージは `bun:test` 禁止)/ `captureWarnings()`(dev spec。復帰は `setWarnHandler(null)`。**core の dedupe Set はクリア不能**(`__resetDev` は core 内部)── 先に同じ警告を消費した spec がいると捕捉できない。dev.spec は afterEach `__resetDev` で自己回復するので現状無害・両実行順で検証済み)。router の `source.spec.ts` ローカル `fakeWindow`/`fakeHashWindow` は `router-test-utils.ts` へ集約(差分は引数名のみ・挙動同一を確認)。
+  - **Stage 2 = 二層クエリ API**: `getByTag`/`getByClass`/`getById`/`getByText` は **ちょうど 1 件を保証** ── miss で `Unable to find …`、重複で `Found N matches …(expected exactly one)` を投げる(いずれも `serialize(root)` 付き。testing-library の契約に一致)。`queryBy*` は先頭マッチ or `undefined`、`queryAllBy*` は全件(**当初は「複数でも先頭を返す」設計だったが、ユーザー指摘で testing-library 準拠の複数マッチ throw に変更**。`getByText`/`getById` が件数を数えられるよう `queryAllByText`/`queryAllById` を追加、共通 `get(root, matches[], what)` が 0/複数を分岐)。`getByText`/`queryByText` は **own text**(直接の子テキストノード連結・子要素除外 = testing-library の `getNodeText`)にマッチ ── 最内要素が当たる。正規化なし・string か RegExp。`within(root)` が全クエリを束縛し、`renderTest` は `...within(container)` をスプレッド(`RenderTestResult extends BoundQueries` ── 既存キー container/html/dispose と衝突なし)。不採用(`getByRole`/`findBy*`/`waitFor`/user-event)は roadmap の理由のまま維持。
+  - core/router の既存 spec は Stage 1 の移行のみで Stage 2 では書き換えない(新 API は testing 自身の spec で全分岐カバー)。
 
 ## 5. 主要ファイル早見
 
@@ -155,4 +169,5 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
 - `packages/cli/src/{build,dev,create,generate,serve,preview,document,islands,paths,index,errors}.ts` — CLI(Bun 依存はここだけ)。`generate.ts` = SSG(config → ルートごとに `renderToString` → `.html` 書き出し + 任意 client バンドル)、`serve.ts` = SSR サーバ(`serve`/`createSSRHandler`/`serveFile`/`defaultPort`。config は SSG と対称 + `islands`)、`preview.ts` = `generate` + 静的配信、`document.ts` = 共有 HTML シェル(`DocumentContext`/`defaultDocument`)、`islands.ts` = `buildIslands`(島を複数エントリ + splitting でバンドル + 非バンドルブートストラップ)、`paths.ts` = `normalizeBase`・`resolveWithin`(generate/serve/preview/dev と共有)。デモハーネスは `examples/{ssr,islands}/server.tsx`・`examples/islands/serve-split.ts`・`examples/ssg/serve.ts`(いずれも新 API の薄い config)
 - `examples/ssg/{app,ssg,main}.tsx` — SSG 例(`ssg.tsx` が config、`main.tsx` が hydrate エントリ)
 - `packages/router/src/{location,source,router,index}.ts` — ルーター(`parsePath`/`matchPath`・history ソース・`<Router>`/`<Route>`/`<Link>`+フック)。ランタイム非依存(`window` は遅延解決)
+- `packages/testing/src/{dom-mock,render,queries,events,async,css,warnings,index}.ts` — `@kanabun/testing`(Phase 8 + フォローアップ)。DOM モック(core から移設)+ `renderTest`(束縛クエリ付き)・クエリ(`childByTag`/`queryByTag`/`getBy*`/`queryByText`/`within` ほか)・`fireEvent`/`typeAndEnter`・`tick`/`deferred`・`styles`/`ruleFor`・`captureWarnings`。ランタイム非依存・カバレッジ 100%・core/router の全 DOM 系 spec が利用
 - `docs/{decisions,roadmap}.md`(+ `.ja.md`)— 設計判断 / 残作業

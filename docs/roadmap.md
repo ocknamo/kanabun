@@ -17,7 +17,7 @@ see [`decisions.md`](./decisions.md).
 | 5 | Bun integration: `create` / `dev` / `build` CLI | ✅ done |
 | 6 | Hardening & ecosystem (router, SSR, etc.) | 🟡 in progress — **router + error boundaries + dev-time warnings + SSR/hydration + async (`resource`/`<Suspense>`) + SSG (`kanabun generate`) + SSR serve layer (`kanabun serve` / `preview`) + CSS HMR done**; rest optional |
 | 7 | Islands / partial hydration + ecosystem primitives (`lazy`, `<Portal>`, `<Dynamic>`, head API) + authoring tooling (`kanabun lint`, dev overlay) | 🟡 in progress — **ecosystem primitives (`lazy`, `<Portal>`, `<Dynamic>`, `<Head>`/`<Title>`) + islands core (`<Island>` / `registerIsland` / `hydrateIslands`) + per-island bundle split (CLI `buildIslands` + `hydrateIslandsLazy`) + dev overlay + in-house linter (`kanabun lint`) done**. Design memos: [`decisions.md`](./decisions.md#islands--partial-hydration-phase-7--design-memo) (islands), [`decisions.md`](./decisions.md#dev-overlay-phase-7) (overlay), [`dx.md`](./dx.md#4-an-in-house-linter-kanabun-lint) (linter) |
-| 8 | Heavyweight ecosystem: SSR streaming (`renderToStream`), reactive store (`createStore`), `@kanabun/testing` | 🔜 planned — deferred from Phase 7 (larger subsystems) |
+| 8 | Heavyweight ecosystem: SSR streaming (`renderToStream`), reactive store (`createStore`), `@kanabun/testing` | 🟡 in progress — **`@kanabun/testing` done**; `renderToStream` / `createStore` remain |
 
 Quality bar held throughout: **zero runtime dependencies**, `packages/core`
 runtime-independent, 100% line/function coverage on all source files, `tsc`
@@ -177,20 +177,15 @@ boundaries in [`decisions.md`](./decisions.md#islands--partial-hydration-phase-7
   arrows/functions, which are already deferred thunks; `on*` props are events).
   **Not** an ESLint plugin (ESLint is an external dependency; kanabun ships zero
   deps) — a first-party `kanabun lint [globs]` command in the Bun layer
-  (`packages/cli/src/lint.ts`), reusing the pinned `typescript` dev dep via a
-  plain `import("typescript")` (no runtime dep). Reports `file:line:col rule
+  (`packages/cli/src/lint.ts`), reusing the pinned `typescript` dev dep — on
+  TypeScript 7, its native parser via the server API (`typescript/unstable/async`,
+  one server per run; no runtime dep). Reports `file:line:col rule
   message`, exits non-zero on findings (a CI gate). Never throws (mirrors
   `build`/`generate`). It's the *syntactic* level from the design sketch;
   semantic accessor-type resolution (near-zero false positives via a
   `TypeChecker`) is a documented follow-up. Opt-in, dev-only authoring tooling,
   *not* a runtime compiler. See
   [`dx.md`](./dx.md#4-an-in-house-linter-kanabun-lint).
-  - ⚠️ **Paused on TypeScript 7.** TS 7 (native) removed the in-process
-    `import("typescript")` parser the rule used, so `kanabun lint` reports itself
-    unavailable (never a false clean pass) until it is ported to the native
-    server API (`typescript/unstable/sync`). The public surface is preserved so
-    the port is a drop-in; migration plan in
-    [`dx.md`](./dx.md#4-an-in-house-linter-kanabun-lint) ("TS 7 outlook").
 - [x] **Dev overlay.** Done — `kanabun dev` surfaces problems on-screen, not just
   in the console: a panel pinned to the bottom of the viewport collects dev
   warnings, uncaught errors, and unhandled promise rejections (count badge +
@@ -254,11 +249,54 @@ primitive. None is required for the founding goal; all must hold the same bar
   object/array state with path-level fine-grained updates (and a `produce`-style
   setter), beyond today's flat signals. Heavy because it adds a proxy layer and a
   new update API surface; must stay zero-dep and runtime-independent (core).
-- [ ] **`@kanabun/testing` utilities.** A first-party test-helper package
-  (render-into-mock, `fireEvent`, flush microtasks/effects, query helpers) over
-  the in-repo DOM mock, so app authors can unit-test components without jsdom —
-  the same mock the core suite uses, packaged for consumers. Separate package,
-  dev-only.
+- [x] **`@kanabun/testing` utilities.** Done — a first-party test-helper package
+  (`packages/testing/`) so app authors can unit-test components without jsdom:
+  the in-repo DOM mock (moved from core — `files: ["src"]` is the publish
+  boundary, so a cross-package relative import couldn't ship), `renderTest`
+  (render into a mock container; auto-installs the mock `document` when absent
+  and restores it on `dispose`), query helpers (`childByTag` direct children /
+  `queryByTag`+`queryAllByTag`/`queryByClass`+`queryAllByClass`+`hasClass`
+  subtree, document order), `fireEvent` (+ `.click` over a `leftClick` payload,
+  `.keyDown`; `typeAndEnter`/`setValue` for inputs), and `tick` (one macrotask —
+  flushes `onMount`/resource microtasks too). Zero dependencies,
+  runtime-independent (no `bun:test` import — hooks stay in user land), 100%
+  covered: the mock was promoted from a coverage-ignored fixture to covered
+  product code. The core + router suites are the first consumers — every
+  DOM-using spec imports these helpers instead of hand-rolling them. Dev-only
+  for consumers (a devDependency), published like the other packages. See
+  [`decisions.md`](./decisions.md#kanabuntesting-phase-8).
+  **Follow-ups (agreed, two stages):**
+  - [x] **Stage 1 — absorb the remaining spec helpers.** Done — `deferred<T>()`
+    (was copy-pasted in `async.spec.ts` / `lazy.spec.ts`), `docBody()` /
+    `docHead()` typed accessors (were hand-rolled in `portal` / `islands` /
+    `head` / `css` specs; throw a pointer at `installDOM` when no document is
+    installed), `childById` / `queryById` (`control-flow.spec.ts`'s `byId`,
+    named symmetrically with `childByTag` / `queryByTag`), `styles()` /
+    `ruleFor()` (`css.spec.ts`'s scoped-CSS inspectors; `ruleFor` now *throws*
+    unless exactly one rule matches instead of asserting — the package never
+    imports `bun:test`), and `captureWarnings()` (`dev.spec.ts`'s sink
+    collector; restore with `setWarnHandler(null)` — core's process-wide
+    dedupe is out of its reach, see the docstring). `source.spec.ts`'s
+    `fakeWindow` / `fakeHashWindow` copies were deduped into
+    `router-test-utils.ts` (router-local, not this package).
+  - [x] **Stage 2 — testing-library-style ergonomics (partial adoption).**
+    Done — a `getBy*` / `queryBy*` two-tier API over the same lookups
+    (`getByTag` / `getByClass` / `getById` / `getByText`). `getBy*` asserts a
+    single match — it throws `Unable to find …` on a miss and `Found N
+    elements … (expected exactly one)` on a duplicate, each with the serialized
+    tree — matching testing-library's contract; `queryBy*` returns the *first*
+    match (or `undefined`), and `queryAllBy*` returns all (`queryAllByText` /
+    `queryAllById` were added so the text/id `getBy*` could count too).
+    `getByText` / `queryByText` match an element's *own* text (direct text-node
+    children joined, child elements excluded — the innermost element wins,
+    ancestors don't also match; string equality or a RegExp, no whitespace
+    normalization), `within(root)` binds every subtree query, and `renderTest`
+    returns the container-bound queries (`RenderTestResult extends
+    BoundQueries`). Deliberately *not* adopted:
+    `getByRole` (needs an implicit-ARIA table — conflicts with the
+    deliberately minimal mock), `findBy*`/`waitFor` (reactivity is
+    synchronous; `await tick()` suffices), and user-event (the mock has no
+    bubbling/default actions — `fireEvent`'s honesty is the point).
 - (Also tracked elsewhere, not Phase 8: SSG dynamic params / `getStaticPaths` +
   build-time data baking remain a **Phase 6 (SSG)** follow-up; the router VRT
   baseline is a CI chore under *Known minor items*.)

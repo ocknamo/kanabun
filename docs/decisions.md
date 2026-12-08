@@ -164,11 +164,32 @@ reactive reads would leak into the outer slot's tracking and rebuild the whole
 subtree on every change — and for a suspending child (which re-creates its
 resource on rebuild) that is an infinite load/render loop.
 
+The same isolation applies one level deeper, to a **fragment** (`<>…</>`, which
+is just an array) that a reactive slot resolves to: each *function* member of
+that array gets its own slot, exactly as a statically-placed child would. The
+members render into a region delimited by a marker of their own, which the slot
+clears when it re-runs or is disposed — their nodes are the members' to update,
+not the slot's to track. Without it, a page component returning
+`<><h1/><Show …/></>` under `<Routes>` would have its `<Show>` tracked by the
+slot that *builds the matched route's content*, so toggling the `<Show>` would
+re-create the whole page — and re-creating it moves the condition (a `resource()`
+refetching) straight back into the same loop. An array of plain nodes (`<For>`'s
+output reaching a slot directly) carries no functions and keeps the keyed
+reconcile path.
+
+What such a fragment gives up is node identity *across the slot's own re-runs*:
+the region is rebuilt wholesale, so a node that happens to be identical between
+two runs is detached and re-inserted rather than left in place. That costs
+nothing in practice — a slot re-run means its thunk ran again and produced fresh
+nodes anyway — and identity is still kept where it matters, *inside* a member: a
+`<For>` placed in the fragment gets its own slot, with its own keyed reconcile.
+
 ### Testing the DOM without a DOM dependency
 
 The renderer needs a DOM, but Bun ships none and jsdom/happy-dom would violate
 the zero-dependency stance. So the renderer resolves `globalThis.document`
-lazily and tests install a tiny in-repo DOM mock (`packages/core/src/dom-mock.ts`). The
+lazily and tests install a tiny in-repo DOM mock (`packages/testing/src/dom-mock.ts`,
+shipped to app authors as `@kanabun/testing` — see the Phase 8 memo). The
 `document` is never required at import time, keeping the core loadable anywhere.
 The example is additionally built in CI via `bun build` to exercise the real
 JSX transform end-to-end.
@@ -933,6 +954,85 @@ content lands in the serialized `head`. Two decisions:
 
 Held to the same bar: zero dependencies, `packages/core` runtime-independent,
 100% line/function coverage, `tsc` clean, docs bilingual.
+
+## `@kanabun/testing` (Phase 8)
+
+App authors need to unit-test components, and the zero-dependency stance rules
+out jsdom/happy-dom for them just as it does for us. But the answer already
+existed in-repo: the tiny DOM mock the core suite runs against. Phase 8's
+`@kanabun/testing` packages that mock — plus the helpers every spec was
+hand-rolling around it — for consumers. Decisions:
+
+- **The mock moved packages** (`packages/core/src/dom-mock.ts` →
+  `packages/testing/src/dom-mock.ts`). Publishing is per-package
+  (`files: ["src"]`), so `@kanabun/testing` could not ship a relative import
+  into core's source tree; the file had to live inside the package that
+  exports it. Dependency direction stays acyclic: testing declares core as a
+  peer dependency (for `renderTest`'s `render`), and core's *specs* import
+  testing — specs aren't part of the shipped dependency graph. (Those specs do
+  ship inside core's `files: ["src"]` tarball referencing a package consumers
+  may not have installed; harmless, since nothing imports a spec at runtime.)
+- **The mock is product code now.** It was a coverage-ignored fixture; as a
+  shipped package it is covered like any other source (100% lines/functions,
+  with its own spec pinning the edge branches). Only the router's `WindowLike`
+  fakes (`router-test-utils.ts`) remain coverage-ignored fixtures.
+- **Runtime-independent, hooks stay in user land.** The package must run under
+  any test runner, so it never imports `bun:test` — which also means it cannot
+  register `beforeEach`/`afterEach` itself. `installDOM()` returns a teardown
+  for callers who wire hooks; `renderTest` covers the common case instead: if
+  no `document` exists it installs the mock (before rendering — the renderer
+  resolves `globalThis.document` lazily) and restores it on `dispose()`; a
+  caller-installed document is reused and left alone.
+- **The existing suites are the first consumers.** Every DOM-using core and
+  router spec imports these helpers instead of hand-rolling them (the
+  copy-pasted `tick`s, the five identical `byTag`s, TodoMVC's recursive query
+  toolkit, the router's `findTag`/`leftClick`) — so the published API is
+  exercised by the framework's own tests, not just its own spec files. Direct
+  vs subtree lookups are split by name (`childByTag` vs `queryByTag`) because
+  both shapes existed in the suites and silently swapping semantics during the
+  migration was the real risk.
+- **`fireEvent` wraps, `dispatch` stays.** The mock's synchronous
+  `MockNode.dispatch` is the primitive every migrated spec already calls;
+  `fireEvent` just adds the common payloads (a real `leftClick`, `keydown` with
+  a `key`) on top.
+
+Two follow-up stages (agreed at ship time) landed later:
+
+- **Stage 1 absorbed the last hand-rolled helpers**: `deferred()` (the
+  controllable promise `async`/`lazy` specs copy-pasted), `docHead()`/`docBody()`
+  (typed accessors over the installed document; a missing document throws a
+  pointer at `installDOM`), `childById`/`queryById` (named symmetrically with
+  the tag lookups), the scoped-CSS inspectors `styles()`/`ruleFor()`, and
+  `captureWarnings()` (a collecting sink over core's `setWarnHandler`; restore
+  with `setWarnHandler(null)`). Two decisions fell out of the no-`bun:test`
+  rule: `ruleFor` *throws* unless exactly one rule matches (the original
+  asserted with `expect`, which a shipped, runner-independent helper can't),
+  and `captureWarnings` can't register cleanup hooks — nor can it clear core's
+  process-wide warning dedupe, which stays out of reach by design (`__resetDev`
+  is core-internal); its docstring says so.
+- **Stage 2 added testing-library-style ergonomics — partially, on purpose.**
+  A two-tier API over the same lookups: `queryBy*` returns the *first* match in
+  document order (or `undefined`, to assert absence), `getBy*` asserts exactly
+  one match — it throws `Unable to find …` on a miss and `Found N matches …
+  (expected exactly one)` on a duplicate, each carrying the serialized tree, so
+  a failed lookup reads as a real failure rather than a `.toBeDefined()` on
+  `undefined` or a silently-wrong first pick. This matches testing-library's
+  single-match `getBy*` contract; when several matches are wanted, use
+  `queryAllBy*` (`queryAllByText`/`queryAllById` were added so `getByText`/
+  `getById` could count too). `getByText`/`queryByText` match an element's
+  **own text** — its direct text-node children joined, child elements excluded
+  (testing-library's `getNodeText`) — so the innermost element wins and
+  wrapping ancestors don't also match; string equality or a RegExp, no
+  whitespace normalization (the mock stays literal). `within(root)` binds every
+  subtree query, and `renderTest` spreads those bound to its container
+  (`RenderTestResult extends BoundQueries`). Still deliberately unadopted:
+  `getByRole` (needs an implicit-ARIA table — conflicts with the minimal mock),
+  `findBy*`/`waitFor` (reactivity is synchronous; `await tick()` suffices), and
+  user-event (the mock has no bubbling/default actions — `fireEvent`'s honesty
+  is the point).
+
+Held to the same bar: zero dependencies, runtime-independent, 100%
+line/function coverage, `tsc` clean, docs bilingual.
 
 ## Roadmap (abridged)
 

@@ -145,11 +145,29 @@
 トラッキングに漏れ、変更のたびにサブツリー全体を再構築してしまいます ── サスペンドする子
 (再構築のたびに resource を作り直す)では、これがロード/描画の無限ループになります。
 
+同じ分離はもう一段深く、リアクティブなスロットが**フラグメント**(`<>…</>` ── 実体は
+配列)へ解決される場合にも適用されます。配列の*関数*メンバはそれぞれ独自のスロットを
+持ちます ── 静的に置かれた子とまったく同じ扱いです。メンバは専用マーカーで区切られた
+領域に描画され、スロットが再実行/破棄されるときにその領域ごとクリアされます(ノードの
+更新はメンバの責務で、スロットが追跡するものではありません)。これがないと、`<Routes>` の
+下で `<><h1/><Show …/></>` を返すページコンポーネントの `<Show>` が、
+**マッチしたルートの内容を組み立てるスロット**に追跡されてしまい、`<Show>` を切り替える
+だけでページ全体が作り直されます ── 作り直しが条件を動かす(`resource()` の再取得)なら、
+そのまま同じ無限ループです。素のノード配列(`<For>` の出力がスロットへ直接届く場合)は
+関数を含まないので、従来どおり keyed な reconcile を通ります。
+
+このフラグメントが引き換えに手放すのは、**スロット自身の再実行をまたいだ**ノード同一性です。
+領域ごと作り直すため、2 回の実行で同一のノードがあっても、その場に残さず外して挿入し直します。
+実害はほとんどありません(スロットの再実行とは thunk が再実行されて新しいノードが作られる
+ことそのものです)。そして本当に重要な同一性 ── メンバ*内部*のそれ ── は保たれます:
+フラグメント内に置いた `<For>` は自前のスロットを持ち、keyed な reconcile を維持します。
+
 ### DOM 依存なしで DOM をテストする
 
 レンダラは DOM を必要としますが、Bun は DOM を持たず、jsdom / happy-dom は依存ゼロの
 方針に反します。そこでレンダラは `globalThis.document` を遅延解決し、テストはリポジトリ内の
-小さな DOM モック(`packages/core/src/dom-mock.ts`)を差し込みます。import 時に `document` を要求しない
+小さな DOM モック(`packages/testing/src/dom-mock.ts`。`@kanabun/testing` として
+アプリ作者にも出荷 ── Phase 8 のメモ参照)を差し込みます。import 時に `document` を要求しない
 ので、コアはどこでも読み込めます。さらに例は CI で `bun build` によりビルドし、実際の
 JSX トランスフォームをエンドツーエンドで検証します。
 
@@ -801,6 +819,76 @@ document の `<head>` に注入し `renderToString` がそれを返すので、`
 
 これも同じ基準 ── 依存ゼロ・`packages/core` はランタイム非依存・全ソース カバレッジ 100%・
 `tsc` クリーン・ドキュメントはバイリンガル。
+
+## `@kanabun/testing`(Phase 8)
+
+アプリ作者もコンポーネントの単体テストが必要で、依存ゼロの立場は私たちと同様に
+jsdom/happy-dom を許さない。だが答えはすでにリポジトリ内にあった ── コアのスイートが
+走らせている小さな DOM モックだ。Phase 8 の `@kanabun/testing` は、そのモックと、
+各 spec がその周りで手書きしていたヘルパー群を利用者向けにパッケージ化する。判断:
+
+- **モックはパッケージを移った**(`packages/core/src/dom-mock.ts` →
+  `packages/testing/src/dom-mock.ts`)。公開はパッケージ単位(`files: ["src"]`)なので、
+  `@kanabun/testing` が core のソースツリーへの相対 import を出荷することはできず、
+  ファイルは export するパッケージの中に住む必要があった。依存方向は非循環のまま:
+  testing は core を peerDependency に持ち(`renderTest` の `render` のため)、core の
+  *spec* が testing を import する ── spec は出荷される依存グラフの一部ではない。
+  (spec 自体は core の `files: ["src"]` tarball に同梱され、利用者が入れていない
+  パッケージを参照するが、実行時に spec を import するものは無いので無害。)
+- **モックはもう製品コード。** カバレッジ除外のフィクスチャだったが、出荷される
+  パッケージとして他のソースと同様にカバーする(100% 行/関数、エッジ分岐は専用 spec で
+  ピン留め)。カバレッジ除外のフィクスチャとして残るのは router の `WindowLike` フェイク
+  (`router-test-utils.ts`)のみ。
+- **ランタイム非依存、フックは利用者の領分。** どのテストランナーでも動く必要があるので
+  `bun:test` を import しない ── つまり自分では `beforeEach`/`afterEach` を登録できない。
+  `installDOM()` はフックを配線する呼び出し側のために teardown を返す。代わりに
+  `renderTest` が典型ケースを覆う: `document` が無ければモックを設置し(描画より先に ──
+  レンダラは `globalThis.document` を遅延解決する)、`dispose()` で復元。呼び出し側が
+  設置済みの document は再利用し、触らない。
+- **既存スイートが最初の利用者。** DOM を使う core / router の全 spec が手書きの代わりに
+  これらのヘルパーを import する(コピペされていた `tick`、5 つの同一 `byTag`、TodoMVC の
+  再帰クエリツールキット、router の `findTag`/`leftClick`)── 公開 API がフレームワーク
+  自身のテストで叩かれる。直下検索とサブツリー検索は名前で分けた(`childByTag` と
+  `queryByTag`)。両方の形がスイートに存在し、移行中に意味論が静かに入れ替わることこそが
+  本当のリスクだったからだ。
+- **`fireEvent` はラップ、`dispatch` は残す。** モックの同期 `MockNode.dispatch` は移行した
+  全 spec がすでに呼んでいるプリミティブ。`fireEvent` はよく使うペイロード(本物の
+  `leftClick`、`key` 付き `keydown`)をその上に足すだけ。
+
+出荷時に合意していた二段階のフォローアップは後から着地した:
+
+- **Stage 1 は残っていた手書きヘルパーを吸収**: `deferred()`(`async`/`lazy` spec が
+  コピペしていた、外から settle できる promise)、`docHead()`/`docBody()`(設置済み
+  document への型付きアクセサ。document が無ければ `installDOM` を指して throw)、
+  `childById`/`queryById`(タグ検索と対称の命名)、スコープド CSS の検査ヘルパー
+  `styles()`/`ruleFor()`、そして `captureWarnings()`(core の `setWarnHandler` に
+  載せる収集 sink。復帰は `setWarnHandler(null)`)。`bun:test` 禁止則から 2 つの
+  判断が導かれた: `ruleFor` は「ちょうど 1 件でなければ *throw*」(元は `expect` で
+  assert していたが、出荷されるランナー非依存ヘルパーはそれができない)、
+  `captureWarnings` はクリーンアップフックを登録できず、core のプロセス共有の警告
+  dedupe もクリアできない(`__resetDev` は core 内部 ── 設計上手が届かない。
+  docstring に明記)。
+- **Stage 2 は testing-library 風のエルゴノミクスを ── 意図して部分的に ── 追加。**
+  同じルックアップの上の二層 API: `queryBy*` は文書順の**先頭**マッチ(または不在の
+  assert 用に `undefined`)を返し、`getBy*` は**ちょうど 1 件**を保証する ── miss なら
+  `Unable to find …`、重複なら `Found N matches …(expected exactly one)` で、
+  いずれもシリアライズ済みツリーを添えて throw する。だから失敗したルックアップは
+  `undefined` への `.toBeDefined()` や黙って誤った先頭選択ではなく、本物の失敗
+  メッセージとして読める。これは testing-library の単一マッチ `getBy*` 契約に一致する。
+  複数取得したいときは `queryAllBy*` を使う(`getByText`/`getById` も件数を数えられる
+  よう `queryAllByText`/`queryAllById` を追加した)。
+  `getByText`/`queryByText` は要素の**自前テキスト** ── 直接の子テキストノードの連結で、
+  子要素は除外(testing-library の `getNodeText`)── にマッチするので、最内要素が
+  当たり、包んでいる先祖まで一緒にマッチしない。文字列同値か RegExp、空白正規化なし
+  (モックはリテラルに徹する)。`within(root)` が全サブツリークエリを束縛し、
+  `renderTest` はコンテナに束縛したそれらをスプレッドして返す
+  (`RenderTestResult extends BoundQueries`)。引き続き意図的に不採用:
+  `getByRole`(暗黙 ARIA の対応表が必要 ── 最小モックと衝突)、`findBy*`/`waitFor`
+  (反応性は同期。`await tick()` で足りる)、user-event(モックにはバブリングも
+  デフォルトアクションも無い ── `fireEvent` の正直さが肝)。
+
+これも同じ基準 ── 依存ゼロ・ランタイム非依存・カバレッジ 100%・`tsc` クリーン・
+ドキュメントはバイリンガル。
 
 ## ロードマップ(要約)
 

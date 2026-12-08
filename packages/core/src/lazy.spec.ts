@@ -5,8 +5,10 @@ import {
   createContainer,
   serialize,
   asEl,
-  type MockNode,
-} from "./dom-mock";
+  tick,
+  deferred,
+  childByTag as byTag,
+} from "@kanabun/testing";
 
 let teardown: () => void;
 beforeEach(() => {
@@ -15,24 +17,6 @@ beforeEach(() => {
 afterEach(() => {
   teardown();
 });
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  let reject!: (reason: unknown) => void;
-  const promise = new Promise<T>((res, rej) => {
-    resolve = res;
-    reject = rej;
-  });
-  return { promise, resolve, reject };
-}
-
-const tick = () => new Promise<void>((r) => setTimeout(r, 0));
-
-function byTag(parent: MockNode, tag: string): MockNode | undefined {
-  return parent.childNodes.find(
-    (n) => n.nodeType === 1 && n.tagName.toLowerCase() === tag,
-  );
-}
 
 describe("lazy", () => {
   test("loads the module then renders it with forwarded props", async () => {

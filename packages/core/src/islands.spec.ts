@@ -14,8 +14,10 @@ import {
   installDOM,
   createContainer,
   asEl,
+  docBody,
   type MockNode,
-} from "./dom-mock";
+  tick,
+} from "@kanabun/testing";
 import { setDev, setWarnHandler, __resetDev } from "./dev";
 
 let teardown: () => void;
@@ -26,9 +28,6 @@ afterEach(() => {
   teardown();
   __resetDev();
 });
-
-const docBody = (): MockNode =>
-  (globalThis as unknown as { document: { body: MockNode } }).document.body;
 
 // A small interactive island: renders `count: N` and increments on click.
 function Counter(props: { start?: number }): unknown {
@@ -245,8 +244,6 @@ describe("hydrateIslandsLazy", () => {
     div.setAttribute("data-props", JSON.stringify(props));
     return div;
   }
-
-  const tick = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
   test("loads only the present islands' chunks and hydrates them", async () => {
     const container = createContainer();

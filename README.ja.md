@@ -1,4 +1,8 @@
-# kanabun
+<p align="center">
+  <img src="./assets/kanabun.webp" alt="kanabun" width="180">
+</p>
+
+# 🪲kanabun
 
 [![CI](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml/badge.svg)](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/ocknamo/kanabun/badges/coverage.json)](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml)
@@ -20,7 +24,8 @@ TypeScript(型のため)だけで、ブラウザに出るのは標準 JS のみ�
 SSG(`kanabun generate`)、非同期データ(`resource` / `<Suspense>`)、エコシステム
 プリミティブ(`lazy`、`<Portal>`、`<Dynamic>`、`<Head>` / `<Title>`)、アイランド
 (`<Island>` / `registerIsland` / `hydrateIslands`)、ルーター
-(`@kanabun/router`)、そして CLI(`create` / `dev` / `build` / `generate`)を
+(`@kanabun/router`)、テストヘルパー(`@kanabun/testing` ── jsdom 無しで
+コンポーネントを単体テスト)、そして CLI(`create` / `dev` / `build` / `generate`)を
 実装・テスト済み。**TodoMVC が動き、`kanabun dev` / `kanabun build` が機能します。**
 
 ---
@@ -371,7 +376,8 @@ kanabun preview ssg.tsx   # SSG 出力をビルドして静的配信
 
 `dev` は HTML エントリを配信し、TS/TSX をオンザフライでバンドルし、WebSocket で
 ライブリロードします(状態保持 HMR は先送り、今は全リロード)。`build` は
-`bun build --target browser` のラッパーです。
+`bun build --target browser` のラッパーです。デフォルトで linked ソースマップを
+出力し、本番リリース向けには `--no-sourcemap` で無効化できます。
 
 `generate` は SSG です。SSG config(`{ routes?, render(path), client?, title?,
 base?, document? }`)を import し、ルートごとに `renderToString` を走らせて
@@ -464,6 +470,60 @@ function UsersLayout() {
 
 ---
 
+## テスト(`@kanabun/testing`)
+
+**jsdom/happy-dom 無しで**、任意の JS ランタイム上でコンポーネントを単体テストできます:
+kanabun 自身のスイートが走らせているのと同じ小さなインメモリ DOM モックに、
+描画・クエリ・イベント・flush のヘルパーを添えてパッケージ化したものです。
+*dev* dependency として入れてください。
+
+```tsx
+import { test, expect } from "bun:test";
+import { renderTest, fireEvent, tick } from "@kanabun/testing";
+import { Counter } from "./counter";
+
+test("counting up", async () => {
+  const { getByTag, html, dispose } = renderTest(() => <Counter />);
+  fireEvent.click(getByTag("button")); // 見つからなければ描画 HTML 付きで throw
+  await tick(); // onMount / resource の microtask を排出したいとき
+  expect(html()).toContain("count is 1");
+  dispose();
+});
+```
+
+`renderTest` は `document` が無ければモックを自動で設置します(`dispose()` で復元)。
+明示的にセットアップしたい場合は `beforeEach` で `installDOM()` を呼んでください ──
+このパッケージは `bun:test` を import しないため任意のランナーで動き、フックの配線は
+利用者側に委ねます。
+
+クエリは testing-library 風の二層構成です: `getBy*` は**ちょうど 1 件**を保証し ──
+miss なら `Unable to find …`、重複なら `Found N matches …` で(いずれもシリアライズ
+済みツリーを添えて)throw します。`queryBy*` は先頭マッチ(または不在の assert 用に
+`undefined`)を返し、`queryAllBy*` は全件を返します。`renderTest` はコンテナに
+束縛済みのクエリを返し(上の例)、`within(el)` で任意のサブツリーに束縛し直せます。
+どのクエリも非束縛版があります(`queryByTag(container, "button")`)。
+`getByText` / `queryByText` は要素の*自前*テキスト(文字列か RegExp)にマッチする
+ので、最内要素が当たります ── `<button>go</button>` は `getByText("go")` で
+見つかり、外側のラッパーまで一緒にマッチしません。
+
+---
+
+## Claude Code プラグイン
+
+このリポジトリは [Claude Code のプラグインマーケットプレイス](https://code.claude.com/docs/en/plugin-marketplaces)
+を兼ねています。`kanabun` プラグインには、空のディレクトリから新規 SPA を立ち上げる
+`spa-quickstart` スキル(Bun インストール → 雛形生成 → テスト雛形 → dev/build)が含まれます:
+
+```shell
+/plugin marketplace add ocknamo/kanabun
+/plugin install kanabun@kanabun
+```
+
+インストール後は任意のセッションで `/kanabun:spa-quickstart` を実行できます。
+プラグイン本体は [`plugins/kanabun/`](plugins/kanabun/) にあります。
+
+---
+
 ## API リファレンス
 
 **`@kanabun/core`**
@@ -510,6 +570,19 @@ function UsersLayout() {
 | マッチング | `matchPath`, `matchRoute`, `parsePath` |
 | 型 | `RouterProps`, `RoutesProps`, `RouteProps`, `RouteHandle`, `RouteThunk`, `LinkProps`, `Navigate`, `NavigateOptions`, `RouterSource`, `MemorySource`, `WindowLike`, `RouterLocation`, `RouteParams`, `RouteMatch` |
 
+**`@kanabun/testing`**(開発時のみのテストヘルパー。jsdom 不要)
+
+| グループ | エクスポート |
+| --- | --- |
+| 描画 | `renderTest`(→ `{ container, html(), dispose() }` + コンテナ束縛クエリ。モック document を自動設置) |
+| DOM モック | `installDOM`, `createContainer`, `docHead` / `docBody`, `serialize`, `MockNode`, `MockDocument`, `MockEvent`, `asEl` / `asNode` / `asMock`(型キャストの橋渡し) |
+| クエリ | `getByTag` / `getByClass` / `getById` / `getByText`(1 件でなければ throw)、`queryByTag` / `queryByClass` / `queryById` / `queryByText`(先頭 or `undefined`)、`queryAllByTag` / `queryAllByClass` / `queryAllById` / `queryAllByText`(全件)、`childByTag` / `childById`(直下のみ)、`hasClass`、`within`(root へ束縛)、`walk`、`elements`(サブツリー・文書順) |
+| イベント | `fireEvent`(+ `.click`、`.keyDown`)、`leftClick`(クリックのペイロード)、`setValue`、`typeAndEnter` |
+| 非同期 | `tick`(macrotask 1 回。`onMount` / resource の microtask も排出)、`deferred`(テスト側から settle する promise) |
+| スタイリング | `styles`(注入済み `<style>` を `[data-k, cssText]` で)、`ruleFor`(スコープドクラスの単一ルール) |
+| 開発時警告 | `captureWarnings`(警告を収集。復帰は `setWarnHandler(null)`) |
+| 型 | `RenderTestOptions`, `RenderTestResult`, `BoundQueries`, `Deferred` |
+
 ---
 
 ## ロードマップ
@@ -545,7 +618,7 @@ npm への全パッケージ一括 publish（メンテナー向け）:
 ```sh
 bun run pub:dry   # プレパブリッシュチェックのみ実行。公開は行わない
 bun run pub       # チェック → 確認 → 依存順に publish
-                  # (core → router → cli)
+                  # (core → router → cli → testing)
 ```
 
 `bun run pub` は publish 前に `bun test`、`tsc --noEmit`、全 example のビルドを
@@ -554,6 +627,11 @@ bun run pub       # チェック → 確認 → 依存順に publish
 バージョンが `0.0.0` のままのパッケージは publish をブロックします
 （`--allow-zero-version` で上書き可）。
 その他のオプション: `--access public|restricted`、`--tag <dist-tag>`、`--yes`。
+
+CI からは Actions タブで **Publish to npm** ワークフロー（`.github/workflows/publish.yml`）を
+実行します。npm の trusted publishing（OIDC）で `scripts/publish.ts --yes` を走らせるため、
+npm トークンは不要で provenance も付きます。公開済みのバージョンはスキップされないので、
+先に全パッケージのバージョンを上げてください。
 
 CI は push / PR ごとに型チェック・テスト・カバレッジを実行します
 ([`.github/workflows/ci.yml`](.github/workflows/ci.yml))。`main` への push 時には
@@ -598,6 +676,8 @@ packages/
     bin/        kanabun.ts
   router/      @kanabun/router — history ベースのルーター(ランタイム非依存)
     src/        location.ts(解析/マッチ), source.ts(history ソース), router.ts(コンポーネント + フック)
+  testing/     @kanabun/testing — インメモリ DOM モック上のテストヘルパー(jsdom 不要)
+    src/        dom-mock.ts, render.ts(renderTest), queries.ts, events.ts, async.ts, css.ts, warnings.ts
 examples/
   counter/     動かせるリアクティブなカウンター
   todomvc/     動かせる TodoMVC
@@ -612,8 +692,9 @@ docs/          設計ドキュメント(English + 日本語)
 API は一切触りません。ランタイム固有のコードは将来のフェーズで追加する薄い CLI / dev
 層に閉じ込めます。
 
-テストファイル名は `*.spec.ts`。レンダラはリポジトリ内の小さな DOM モックでテストする
-ので、jsdom / happy-dom 依存は不要です。
+テストファイル名は `*.spec.ts`。レンダラは `@kanabun/testing` として出荷される小さな
+DOM モックでテストするので、jsdom / happy-dom 依存は不要です ── フレームワーク自身の
+スイートがこのパッケージの最初の利用者です。
 
 ---
 

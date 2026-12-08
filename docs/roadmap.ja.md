@@ -17,7 +17,7 @@
 | 5 | Bun 連携: `create` / `dev` / `build` CLI | ✅ 完了 |
 | 6 | 堅牢化・周辺(ルーター、SSR 等) | 🟡 進行中 — **ルーター + エラーバウンダリ + 開発時警告 + SSR/ハイドレーション + 非同期(`resource`/`<Suspense>`)+ SSG(`kanabun generate`)+ SSR serve 層(`kanabun serve` / `preview`)+ CSS HMR 完了**;残りは任意 |
 | 7 | アイランド / 部分ハイドレーション + エコシステムプリミティブ(`lazy`・`<Portal>`・`<Dynamic>`・head API)+ 作成支援ツール(`kanabun lint`・dev オーバーレイ) | 🟡 進行中 — **エコシステムプリミティブ(`lazy`・`<Portal>`・`<Dynamic>`・`<Head>`/`<Title>`)+ アイランドのコア(`<Island>`・`registerIsland`・`hydrateIslands`)+ アイランド単位のバンドル分割(CLI `buildIslands` + `hydrateIslandsLazy`)+ dev オーバーレイ + 自前 linter(`kanabun lint`)完了**。設計メモ: [`decisions.ja.md`](./decisions.ja.md#アイランド--部分ハイドレーションphase-7--設計メモ)(アイランド)、[`decisions.ja.md`](./decisions.ja.md#dev-オーバーレイphase-7)(オーバーレイ)、[`dx.ja.md`](./dx.ja.md#4-自前-linterkanabun-lint)(linter) |
-| 8 | 重量級エコシステム: SSR ストリーミング(`renderToStream`)、リアクティブ store(`createStore`)、`@kanabun/testing` | 🔜 計画 — Phase 7 から先送り(大きめのサブシステム) |
+| 8 | 重量級エコシステム: SSR ストリーミング(`renderToStream`)、リアクティブ store(`createStore`)、`@kanabun/testing` | 🟡 進行中 — **`@kanabun/testing` 完了**。`renderToStream` / `createStore` が残り |
 
 全期間で維持した品質基準: **ランタイム依存ゼロ**、`packages/core` のランタイム非依存、
 全ソースファイルの行/関数カバレッジ 100%、`tsc` クリーン、ドキュメントのバイリンガル。
@@ -156,17 +156,13 @@
   `reactive-call-in-jsx` が各 JSX 子 / `on*` 以外の属性を走査して指摘(ネストしたアロー/関数は
   既に遅延 thunk なのでスキップ、`on*` はイベント)。ESLint プラグインでは **ない**(ESLint は
   外部依存で、kanabun は依存ゼロ)── Bun レイヤーの第一級 `kanabun lint [globs]` コマンド
-  (`packages/cli/src/lint.ts`)で、固定版 `typescript` dev 依存を素の `import("typescript")` で
-  再利用(ランタイム依存ゼロ)。`file:line:col rule message` を報告し検出時は非ゼロ終了
+  (`packages/cli/src/lint.ts`)で、固定版 `typescript` dev 依存を再利用 ── TypeScript 7 では
+  サーバー API(`typescript/unstable/async`、1 回の実行につきサーバー 1 つ)経由でネイティブ
+  パーサを使う(ランタイム依存ゼロ)。`file:line:col rule message` を報告し検出時は非ゼロ終了
   (CI ゲート)。never-throw(`build`/`generate` と同型)。設計スケッチの *シンタクティック* 段階で、
   セマンティック(`TypeChecker` で誤検知ほぼゼロ)は記録済みの follow-up。オプトインかつ
   開発時のみの作成支援ツールで、ランタイムコンパイラではない。詳細は
   [`dx.ja.md`](./dx.ja.md#4-自前-linterkanabun-lint)。
-  - ⚠️ **TypeScript 7 で一時停止。** TS 7(ネイティブ)がルールの使う in-process の
-    `import("typescript")` パーサを廃止したため、ネイティブサーバー API
-    (`typescript/unstable/sync`)へ移植するまで `kanabun lint` は利用不可を報告する
-    (誤った clean 判定はしない)。公開面は温存し移植は drop-in。移植方針は
-    [`dx.ja.md`](./dx.ja.md#4-自前-linterkanabun-lint)(「TS 7 の見通し」)。
 - [x] **dev オーバーレイ。** 完了 ── `kanabun dev` が問題をコンソールだけでなく画面上でも
   表示する:ビューポート下部に固定したパネルが、開発時警告・未捕捉エラー・unhandled
   rejection を件数バッジ + 閉じるボタン付きで集約する。警告 seam の*消費側*:モジュール
@@ -217,10 +213,52 @@ Phase 7 から意図的に外した大きめのピース ── どれも小さ�
 - [ ] **リアクティブ store(`createStore`)。** 深いオブジェクト/配列状態を、パス単位の細粒度
   更新(+ `produce` 風セッター)で扱う、プロキシベースのネスト store。今のフラットな signal を
   超える。プロキシ層と新しい更新 API 面を足すため重い。依存ゼロ・ランタイム非依存(core)を維持。
-- [ ] **`@kanabun/testing` ユーティリティ。** 第一級のテスト補助パッケージ(モックへ描画・
-  `fireEvent`・microtask/effect の flush・クエリ補助)を、リポジトリ内 DOM モックの上に。
-  アプリ作者が jsdom 無しでコンポーネントを単体テストできる ── コアのスイートが使うのと同じ
-  モックを利用者向けにパッケージ化。別パッケージ・開発時のみ。
+- [x] **`@kanabun/testing` ユーティリティ。** 完了 ── アプリ作者が jsdom 無しで
+  コンポーネントを単体テストできる第一級のテスト補助パッケージ(`packages/testing/`)。
+  リポジトリ内 DOM モック(core から移設 ── `files: ["src"]` が公開境界なので
+  パッケージ横断の相対 import は出荷できない)、`renderTest`(モックコンテナへ描画。
+  `document` 不在なら自動でモックを設置し `dispose` で復元)、クエリ補助
+  (`childByTag` は直下のみ / `queryByTag`+`queryAllByTag`/`queryByClass`+
+  `queryAllByClass`+`hasClass` はサブツリー・文書順)、`fireEvent`
+  (+ `leftClick` ペイロードを合成する `.click`、`.keyDown`。入力用に
+  `typeAndEnter`/`setValue`)、`tick`(macrotask 1 回 ── `onMount`/resource の
+  microtask も排出)。依存ゼロ・ランタイム非依存(`bun:test` を import しない ──
+  フックの配線は利用者側)・100% カバレッジ: モックはカバレッジ除外のフィクスチャから
+  カバー対象の製品コードへ昇格。core + router のスイートが最初の利用者 ── DOM を使う
+  全 spec が手書きヘルパーの代わりにこれらを import する。利用者にとっては開発時のみ
+  (devDependency)、公開は他パッケージと同様。
+  [`decisions.md`](./decisions.md#kanabuntesting-phase-8) を参照。
+  **フォローアップ(合意済み・二段階):**
+  - [x] **Stage 1 ── spec に残るヘルパーの吸収。** 完了 ── `deferred<T>()`
+    (`async.spec.ts` / `lazy.spec.ts` にコピペされていた)、型付きアクセサ
+    `docBody()` / `docHead()`(`portal` / `islands` / `head` / `css` spec が
+    手書きしていた。document 未設置なら `installDOM` を指す明快なメッセージで
+    throw)、`childById` / `queryById`(`control-flow.spec.ts` の `byId`。
+    `childByTag` / `queryByTag` と対称の命名)、`styles()` / `ruleFor()`
+    (`css.spec.ts` のスコープド CSS 検査。`ruleFor` は assert ではなく
+    「ちょうど 1 件でなければ *throw*」に ── パッケージは `bun:test` を
+    import しない)、`captureWarnings()`(`dev.spec.ts` の sink コレクタ。
+    復帰は `setWarnHandler(null)`。core のプロセス共有 dedupe には手が
+    届かない ── docstring 参照)。あわせて `source.spec.ts` の `fakeWindow` /
+    `fakeHashWindow` コピペを `router-test-utils.ts` へ集約
+    (router ローカルの話で、このパッケージには入れない)。
+  - [x] **Stage 2 ── testing-library 風エルゴノミクス(部分採用)。** 完了 ──
+    同じルックアップの上に `getBy*` / `queryBy*` の二層 API
+    (`getByTag` / `getByClass` / `getById` / `getByText`)。`getBy*` は
+    **ちょうど 1 件**を保証する ── miss なら `Unable to find …`、重複なら
+    `Found N matches …(expected exactly one)` で、いずれもシリアライズ済み
+    ツリーを添えて throw し、testing-library の契約に一致する。`queryBy*` は
+    先頭マッチ(または `undefined`)を返し、`queryAllBy*` は全件を返す
+    (テキスト/id の `getBy*` も件数を数えられるよう `queryAllByText` /
+    `queryAllById` を追加)。要素の**自前テキスト**(直接の子テキストノード連結・
+    子要素は除外 ── 最内要素が当たり、先祖は巻き込まれない。文字列同値か
+    RegExp、空白正規化なし)にマッチする `getByText` / `queryByText`、
+    全サブツリークエリを束縛する `within(root)`、そして `renderTest` が
+    コンテナ束縛クエリを返す(`RenderTestResult extends BoundQueries`)。
+    意図的に**採用しない**もの: `getByRole`(暗黙 ARIA の
+    対応表が必要 ── 意図的に最小なモックと衝突)、`findBy*`/`waitFor`(反応性は
+    同期。`await tick()` で足りる)、user-event(モックにはバブリングも
+    デフォルトアクションも無い ── `fireEvent` の正直さが肝)。
 - (別枠で追跡・Phase 8 ではない: SSG 動的パラメータ / `getStaticPaths` + ビルド時データ焼き込みは
   **Phase 6(SSG)** の follow-up。router の VRT ベースラインは *既知の軽微項目* の CI チョア。)
 

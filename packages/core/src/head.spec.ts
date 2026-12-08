@@ -5,8 +5,9 @@ import {
   createContainer,
   serialize,
   asEl,
-  type MockNode,
-} from "./dom-mock";
+  docHead as head,
+  childByTag as byTag,
+} from "@kanabun/testing";
 
 let teardown: () => void;
 beforeEach(() => {
@@ -15,15 +16,6 @@ beforeEach(() => {
 afterEach(() => {
   teardown();
 });
-
-const head = (): MockNode =>
-  (globalThis as unknown as { document: { head: MockNode } }).document.head;
-
-function byTag(parent: MockNode, tag: string): MockNode | undefined {
-  return parent.childNodes.find(
-    (n) => n.nodeType === 1 && n.tagName.toLowerCase() === tag,
-  );
-}
 
 describe("<Head>", () => {
   test("appends children to <head> and nothing in place", () => {
@@ -38,6 +30,24 @@ describe("<Head>", () => {
     expect(serialize(container)).toBe("<div></div>");
     const meta = byTag(head(), "meta");
     expect(meta?.getAttribute("content")).toBe("hi");
+  });
+
+  // `<Head>` builds its children eagerly (they are normalized once), so a
+  // function child is *read once* rather than becoming a reactive slot — the
+  // documented "put reactivity in attributes, not in a top-level function
+  // child" rule.
+  test("reads a function child once", () => {
+    const desc = signal("a");
+    render(
+      () =>
+        jsx(Head, {
+          children: () => jsx("meta", { name: "d", content: desc() }),
+        }),
+      asEl(createContainer()),
+    );
+    expect(byTag(head(), "meta")?.getAttribute("content")).toBe("a");
+    desc.set("b"); // read once: the element is not rebuilt
+    expect(byTag(head(), "meta")?.getAttribute("content")).toBe("a");
   });
 
   test("keeps head content reactive", () => {

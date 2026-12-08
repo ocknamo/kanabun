@@ -1,4 +1,8 @@
-# kanabun
+<p align="center">
+  <img src="./assets/kanabun.webp" alt="kanabun" width="180">
+</p>
+
+# 🪲kanabun
 
 [![CI](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml/badge.svg)](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml)
 [![coverage](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/ocknamo/kanabun/badges/coverage.json)](https://github.com/ocknamo/kanabun/actions/workflows/ci.yml)
@@ -21,7 +25,8 @@ flow (`<Show>` / `<For>` keyed), DX primitives (`onMount`, `mergeProps`,
 (`renderToString` / `hydrate`) + SSG (`kanabun generate`), async data
 (`resource` / `<Suspense>`), ecosystem primitives (`lazy`, `<Portal>`,
 `<Dynamic>`, `<Head>` / `<Title>`), islands (`<Island>` / `registerIsland` /
-`hydrateIslands`), a router (`@kanabun/router`), and a CLI
+`hydrateIslands`), a router (`@kanabun/router`), test helpers
+(`@kanabun/testing` — unit-test components with no jsdom), and a CLI
 (`create` / `dev` / `build` / `generate`) are implemented and tested.
 **TodoMVC runs; `kanabun dev` and `kanabun build` work.**
 
@@ -387,7 +392,8 @@ kanabun preview ssg.tsx   # build the SSG output and serve it statically
 
 `dev` serves the HTML entry, bundles TS/TSX on the fly, and live-reloads over a
 WebSocket (stateful HMR is deferred — full reload for now). `build` wraps
-`bun build --target browser`.
+`bun build --target browser`; it emits a linked sourcemap by default, and
+`--no-sourcemap` skips it for production releases.
 
 `generate` is SSG: it imports an SSG config (`{ routes?, render(path), client?,
 title?, base?, document? }`), runs `renderToString` per route, and writes
@@ -485,6 +491,60 @@ function UsersLayout() {
 
 ---
 
+## Testing (`@kanabun/testing`)
+
+Unit-test components in any JS runtime with **no jsdom/happy-dom**: the package
+ships the same tiny in-memory DOM mock the kanabun suite itself runs against,
+plus render/query/event/flush helpers. Install it as a *dev* dependency.
+
+```tsx
+import { test, expect } from "bun:test";
+import { renderTest, fireEvent, tick } from "@kanabun/testing";
+import { Counter } from "./counter";
+
+test("counting up", async () => {
+  const { getByTag, html, dispose } = renderTest(() => <Counter />);
+  fireEvent.click(getByTag("button")); // a miss throws with the rendered HTML
+  await tick(); // flush onMount / resource microtasks when needed
+  expect(html()).toContain("count is 1");
+  dispose();
+});
+```
+
+`renderTest` installs the mock `document` automatically when none exists (and
+restores it on `dispose()`); call `installDOM()` yourself in a `beforeEach` if
+you prefer explicit setup — the package never imports `bun:test`, so it works
+under any runner and leaves hook wiring to you.
+
+Queries come in two tiers, testing-library style: `getBy*` asserts exactly one
+match — it throws (with the serialized tree) `Unable to find …` on a miss and
+`Found N matches …` on a duplicate; `queryBy*` returns the first match or
+`undefined` (assert absence), and `queryAllBy*` returns all. `renderTest`
+returns them pre-bound to the container (as above); `within(el)` re-binds them
+to any subtree, and every query also exists unbound
+(`queryByTag(container, "button")`). `getByText` / `queryByText` match an
+element's *own* text (string or RegExp) — the innermost element wins, so
+`<button>go</button>` is found by `getByText("go")` without its wrappers also
+matching.
+
+---
+
+## Claude Code plugin
+
+This repository doubles as a [Claude Code plugin marketplace](https://code.claude.com/docs/en/plugin-marketplaces).
+The `kanabun` plugin ships a `spa-quickstart` skill that bootstraps a new SPA —
+Bun install → scaffold → test scaffold → dev/build — from an empty directory:
+
+```shell
+/plugin marketplace add ocknamo/kanabun
+/plugin install kanabun@kanabun
+```
+
+Then run `/kanabun:spa-quickstart` in any session. The plugin lives in
+[`plugins/kanabun/`](plugins/kanabun/).
+
+---
+
 ## API reference
 
 **`@kanabun/core`**
@@ -531,6 +591,19 @@ function UsersLayout() {
 | Matching | `matchPath`, `matchRoute`, `parsePath` |
 | Types | `RouterProps`, `RoutesProps`, `RouteProps`, `RouteHandle`, `RouteThunk`, `LinkProps`, `Navigate`, `NavigateOptions`, `RouterSource`, `MemorySource`, `WindowLike`, `RouterLocation`, `RouteParams`, `RouteMatch` |
 
+**`@kanabun/testing`** (dev-only test helpers; no jsdom)
+
+| Group | Exports |
+| --- | --- |
+| Rendering | `renderTest` (→ `{ container, html(), dispose() }` + the container-bound queries; auto-installs the mock document) |
+| DOM mock | `installDOM`, `createContainer`, `docHead` / `docBody`, `serialize`, `MockNode`, `MockDocument`, `MockEvent`, `asEl` / `asNode` / `asMock` (type-cast bridges) |
+| Queries | `getByTag` / `getByClass` / `getById` / `getByText` (throw unless exactly one match), `queryByTag` / `queryByClass` / `queryById` / `queryByText` (first match or `undefined`), `queryAllByTag` / `queryAllByClass` / `queryAllById` / `queryAllByText` (all matches), `childByTag` / `childById` (direct children), `hasClass`, `within` (bind to a root), `walk`, `elements` (subtree, document order) |
+| Events | `fireEvent` (+ `.click`, `.keyDown`), `leftClick` (the click payload), `setValue`, `typeAndEnter` |
+| Async | `tick` (one macrotask; flushes `onMount` / resource microtasks), `deferred` (a promise settled by the test) |
+| Styling | `styles` (injected `<style>`s as `[data-k, cssText]`), `ruleFor` (the single rule for a scoped class) |
+| Dev warnings | `captureWarnings` (collects warnings; restore with `setWarnHandler(null)`) |
+| Types | `RenderTestOptions`, `RenderTestResult`, `BoundQueries`, `Deferred` |
+
 ---
 
 ## Roadmap
@@ -567,7 +640,7 @@ To publish all workspace packages to npm (maintainers only):
 ```sh
 bun run pub:dry   # pre-publish checks only; nothing is published
 bun run pub       # run checks, confirm, then publish in dependency order
-                  # (core → router → cli)
+                  # (core → router → cli → testing)
 ```
 
 `bun run pub` runs `bun test`, `tsc --noEmit`, and a build of every example
@@ -576,6 +649,11 @@ versions (`^x.y.z`) in the published `package.json` and restored to `*`
 locally afterwards. Publishing is blocked when any package is still at
 `0.0.0` — pass `--allow-zero-version` to override.
 Additional options: `--access public|restricted`, `--tag <dist-tag>`, `--yes`.
+
+In CI, run the **Publish to npm** workflow (`.github/workflows/publish.yml`) from
+the Actions tab instead. It runs `scripts/publish.ts --yes` with npm trusted
+publishing (OIDC), so no npm token is needed and provenance is attached. Bump
+every package's version first: already-published versions are not skipped.
 
 CI runs typecheck, tests, and coverage on every push and PR
 (see [`.github/workflows/ci.yml`](.github/workflows/ci.yml)). On push to `main`
@@ -623,6 +701,8 @@ packages/
     bin/        kanabun.ts
   router/      @kanabun/router — history-based router (runtime-independent)
     src/        location.ts (parse/match), source.ts (history sources), router.ts (components + hooks)
+  testing/     @kanabun/testing — test helpers over the in-memory DOM mock (no jsdom)
+    src/        dom-mock.ts, render.ts (renderTest), queries.ts, events.ts, async.ts, css.ts, warnings.ts
 examples/
   counter/     a runnable reactive counter
   todomvc/     a runnable TodoMVC
@@ -637,8 +717,9 @@ The `core` package uses only standard JS / Web APIs (the DOM is a Web API); it
 never touches Bun- or Node-specific APIs. Runtime-specific code will live in a
 thin CLI/dev layer added in a later phase.
 
-Tests are named `*.spec.ts`. The renderer is tested against a small in-repo DOM
-mock, so no jsdom/happy-dom dependency is needed.
+Tests are named `*.spec.ts`. The renderer is tested against the small DOM mock
+that ships as `@kanabun/testing`, so no jsdom/happy-dom dependency is needed —
+the framework's own suite is that package's first consumer.
 
 ---
 

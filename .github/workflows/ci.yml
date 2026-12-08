@@ -14,12 +14,17 @@ jobs:
   verify:
     name: Typecheck, test & coverage
     runs-on: ubuntu-latest
+    # Guards against a hung runner burning CI minutes: this job finishes in
+    # ~1 min normally, so 10 fails fast (e.g. the test step once sat in
+    # `in_progress` for 35+ min on a runner flake — see the ci-${{ github.ref }}
+    # concurrency group above, which also supersedes stuck runs on re-push).
+    timeout-minutes: 10
     # Needed to publish the self-hosted coverage badge to the `badges` branch
     # (only exercised on push to main; see "Publish coverage badge" below).
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The only toolchain kanabun needs is Bun. No npm dependency install
       # step is required because the project has zero dependencies.
@@ -51,7 +56,7 @@ jobs:
 
       - name: Upload coverage report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: coverage-lcov
           path: coverage/lcov.info
@@ -98,10 +103,13 @@ jobs:
   visual:
     name: Visual regression
     runs-on: ubuntu-latest
+    # Container pull + Playwright runs finish in ~1 min; 15 leaves headroom for
+    # a slow image pull while still failing fast on a hang.
+    timeout-minutes: 15
     container:
       image: mcr.microsoft.com/playwright:v1.56.1-jammy
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # The Playwright image is minimal and ships without unzip, which
       # setup-bun needs to unpack the Bun release.
@@ -114,6 +122,14 @@ jobs:
         uses: oven-sh/setup-bun@v2
         with:
           bun-version-file: ".bun-version"
+
+      # Patched Node for npm/npx: the image's bundled Node lags security releases,
+      # and this install has no lockfile to verify.
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          check-latest: true
 
       # The test runner, pinned to the container's browser build. --no-save
       # keeps it out of package.json (the browsers are baked into the image).
@@ -132,7 +148,7 @@ jobs:
       # On a diff, publish expected/actual/diff PNGs so reviewers can eyeball it.
       - name: Upload diff report
         if: ${{ failure() }}
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: visual-regression-report
           path: |

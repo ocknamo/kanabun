@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { parseArgs, run } from "./index";
-import { mkdtemp, rm, readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -9,11 +9,19 @@ const root = resolve(import.meta.dir, "../../..");
 
 describe("parseArgs", () => {
   test("parses a command, positionals, and flags", () => {
-    const r = parseArgs(["build", "src/main.tsx", "--outdir", "out", "--no-minify"]);
+    const r = parseArgs([
+      "build",
+      "src/main.tsx",
+      "--outdir",
+      "out",
+      "--no-minify",
+      "--no-sourcemap",
+    ]);
     expect(r.command).toBe("build");
     expect(r.positionals).toEqual(["src/main.tsx"]);
     expect(r.flags.outdir).toBe("out");
     expect(r.flags["no-minify"]).toBe(true);
+    expect(r.flags["no-sourcemap"]).toBe(true);
   });
 
   test("a leading flag means no command", () => {
@@ -109,6 +117,24 @@ describe("run", () => {
     }
   });
 
+  test("build emits a sourcemap by default and skips it with --no-sourcemap", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kanabun-run-nomap-"));
+    const entry = resolve(root, "examples/counter/main.tsx");
+    try {
+      await capture(() => run(["build", entry, "--outdir", join(dir, "with")]));
+      expect((await readdir(join(dir, "with"))).some((f) => f.endsWith(".js.map"))).toBe(true);
+
+      await capture(() =>
+        run(["build", entry, "--outdir", join(dir, "without"), "--no-sourcemap"]),
+      );
+      expect((await readdir(join(dir, "without"))).some((f) => f.endsWith(".js.map"))).toBe(
+        false,
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("generate reports the page count, and a failure throws", async () => {
     const dir = await mkdtemp(join(tmpdir(), "kanabun-run-generate-"));
     try {
@@ -135,19 +161,35 @@ describe("run", () => {
     }
   });
 
-  test("lint is paused on TypeScript 7 — exits non-zero with a clear reason", async () => {
-    // TS 7 removed the in-process parser the `reactive-call-in-jsx` rule used, so
-    // `kanabun lint` reports itself unavailable (never a false clean pass) until
-    // the rule is ported to the native server API. See `lint.ts` / docs/dx.md §4.
+  test("lint prints findings and exits non-zero, then passes a clean tree", async () => {
     const dir = await mkdtemp(join(tmpdir(), "kanabun-run-lint-"));
     const prev = process.cwd();
+    const logs: string[] = [];
+    const original = console.log;
+    console.log = (...args: unknown[]) => logs.push(args.map(String).join(" "));
     try {
-      await writeFile(join(dir, "app.tsx"), "const A = () => <div>{count()}</div>;");
+      // A bad file in cwd → default `**/*.tsx` glob → findings printed + throw.
+      await writeFile(join(dir, "bad.tsx"), "const A = () => <div>{count()}</div>;");
       process.chdir(dir);
-      await expect(run(["lint"])).rejects.toThrow(
-        /lint could not run[\s\S]*temporarily disabled on TypeScript 7/,
+      // Await the rejection directly rather than via `expect(...).rejects`: `lint`
+      // drives TypeScript 7's native server over child-process stdio, and that
+      // stalls when the promise is handed to Bun's `expect().rejects`/`.resolves`
+      // (plain `await` is unaffected — and is what the CLI itself does).
+      const error = await run(["lint"]).then(
+        () => undefined,
+        (e: unknown) => e,
       );
+      expect(String(error)).toMatch(/lint reported problems/);
+      expect(logs.join("\n")).toContain("reactive-call-in-jsx");
+
+      // Clean tree → "No lint problems found." and no throw.
+      logs.length = 0;
+      await rm(join(dir, "bad.tsx"));
+      await writeFile(join(dir, "ok.tsx"), "const B = () => <div>{count}</div>;");
+      await run(["lint"]);
+      expect(logs.join("\n")).toContain("No lint problems found.");
     } finally {
+      console.log = original;
       process.chdir(prev);
       await rm(dir, { recursive: true, force: true });
     }
@@ -171,6 +213,37 @@ describe("run", () => {
         expect(page).toContain("cli serve /x");
       } finally {
         server!.stop();
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("serve and preview pass --host to the server", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "kanabun-serve-fix-"));
+    try {
+      await writeFile(join(dir, "ssr.ts"), `export default { render: () => "x" };\n`);
+      let served;
+      let previewed;
+      await capture(async () => {
+        served = await run(["serve", join(dir, "ssr.ts"), "--port", "0", "--host", "127.0.0.1"]);
+        previewed = await run([
+          "preview",
+          resolve(root, "examples/ssg/ssg.tsx"),
+          "--outdir",
+          join(dir, "site"),
+          "--port",
+          "0",
+          "--host",
+          "localhost",
+        ]);
+      });
+      try {
+        expect(served!.url).toStartWith("http://127.0.0.1:");
+        expect(previewed!.url).toStartWith("http://localhost:");
+      } finally {
+        served!.stop();
+        previewed!.stop();
       }
     } finally {
       await rm(dir, { recursive: true, force: true });
@@ -232,6 +305,26 @@ describe("run", () => {
     }
     expect(server).toBeDefined();
     expect(server!.port).toBeGreaterThan(0);
+    server!.stop();
+  });
+
+  test("dev passes --host to the server", async () => {
+    const original = console.log;
+    console.log = () => {};
+    let server;
+    try {
+      server = await run([
+        "dev",
+        resolve(root, "examples/counter/index.html"),
+        "--port",
+        "0",
+        "--host",
+        "localhost",
+      ]);
+    } finally {
+      console.log = original;
+    }
+    expect(server!.url).toStartWith("http://localhost:");
     server!.stop();
   });
 });

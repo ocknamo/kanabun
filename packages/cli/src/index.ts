@@ -9,7 +9,7 @@ import { build } from "./build";
 import { create } from "./create";
 import { dev, type DevServer } from "./dev";
 import { generate } from "./generate";
-import { lint } from "./lint";
+import { formatFindings, lint, lintFailureMessage } from "./lint";
 import { preview } from "./preview";
 import { serve, type SSRConfig, type SSRServer } from "./serve";
 
@@ -42,13 +42,16 @@ Usage:
   kanabun generate [entry]  prerender to static HTML (default: ssg.tsx)
   kanabun serve [entry]     start an SSR server (default: ssr.tsx)
   kanabun preview [entry]   build the SSG output and serve it (default: ssg.tsx)
-  kanabun lint [globs...]   reactive-convention slips (paused on TypeScript 7)
+  kanabun lint [globs...]   check reactive-convention slips (default: **/*.tsx)
 
 Options:
   --outdir <dir>            build output directory (default: dist)
   --base <path>             public base path for generate/serve (default: /)
   --no-minify               disable minification for build
+  --no-sourcemap            disable sourcemap generation for build
   --port <n>                server port (default: $PORT or 3000)
+  --host <name>             interface to listen on (default: 127.0.0.1 for
+                            dev/preview, every interface for serve)
   -h, --help                show this help
   -v, --version             print the version
 `;
@@ -154,6 +157,7 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
         entry,
         outdir,
         minify: flags["no-minify"] !== true,
+        sourcemap: flags["no-sourcemap"] === true ? "none" : "linked",
       });
       if (!result.success) {
         throw new Error(`kanabun: build failed:\n${result.logs.join("\n")}`);
@@ -177,14 +181,12 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
       return undefined;
     }
     case "lint": {
-      // Paused on TypeScript 7: `lint()` reports why it cannot run — TS 7 removed
-      // the in-process parser the rule used; the native-API port is pending (see
-      // lint.ts / docs/dx.md §4). It never returns findings while paused, so this
-      // case only surfaces that reason and exits non-zero. The findings/clean
-      // branches return with the rule in the native-API port.
       const globs = positionals.length > 0 ? positionals : undefined;
       const result = await lint({ globs });
-      throw new Error(`kanabun: lint could not run.\n${result.logs.join("\n")}`);
+      if (result.findings.length > 0) console.log(formatFindings(result.findings));
+      if (!result.success) throw new Error(lintFailureMessage(result));
+      console.log("No lint problems found.");
+      return undefined;
     }
     case "serve": {
       const port = portFlag(flags); // validate before importing the config
@@ -194,6 +196,7 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
       const server = await serve(config, {
         dir: dirname(entry),
         port,
+        host: stringFlag(flags, "host"),
         minify: flags["no-minify"] !== true,
         base: stringFlag(flags, "base"),
       });
@@ -205,6 +208,7 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
         entry: positionals[0] ?? "ssg.tsx",
         outdir: stringFlag(flags, "outdir"),
         port: portFlag(flags),
+        host: stringFlag(flags, "host"),
         minify: flags["no-minify"] !== true,
         base: stringFlag(flags, "base"),
       });
@@ -213,7 +217,7 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
     }
     case "dev": {
       const entry = positionals[0] ?? "index.html";
-      const server = dev({ entry, port: portFlag(flags) });
+      const server = dev({ entry, port: portFlag(flags), host: stringFlag(flags, "host") });
       console.log(`kanabun dev running at ${server.url}`);
       return server;
     }
