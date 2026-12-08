@@ -146,9 +146,16 @@ kanabun lint "src/**/*.tsx"  # glob を明示
   `on-handler-not-a-function`(§1 の `on*` 型付けで概ね吸収済み。素の JS 利用者向けに残す)。
 - **テスト。** フィクスチャ文字列をパースして検出を assert。リポジトリの 100% カバレッジ基準を
   維持。新たなランタイム依存は増やさない。⚠️ `lint` / `lintSource` の Promise は直接 `await`
-  すること ── Bun の `expect(...).rejects` / `.resolves` に渡さない:ネイティブサーバーは子プロセスの
-  stdio 越しに動かしており、Bun の `expect` が Promise を待つ間それが止まる(CLI 自体が使う
-  通常の `await` は影響なし)。
+  すること ── Bun の `expect(...).rejects` / `.resolves` に渡さない。ネイティブサーバーは子プロセスの
+  stdio 越しに動かしており、Bun の `expect` に渡した Promise は止まることがある:CLI の
+  `run(["lint"])` テストは毎回止まり、`.resolves` は同じプロセス内で先にセッションがあると止まった
+  (ただし全パターンではない)。根本原因は未特定。通常の `await`(CLI 自体が使う形)は `bun test`
+  の内外とも一度も止まっていない。
+- **既知の制約:タイムアウトが無い。** ネイティブサーバーがクラッシュ・起動失敗した場合は reject
+  され、`lint()` は `logs` で報告する。だが生きたまま応答しない場合は `kanabun lint` が待ち続ける
+  (CI ではジョブのタイムアウトまで)。打ち切るにはサーバーの子プロセスを kill する手段が要り、
+  それはクライアントが private に持っているだけ ── フォローアップ。サーバーの stderr は継承される
+  ので、ネイティブ側のクラッシュはトレースが端末に出る。
 - **TS 7(ネイティブ)の見通し。** TS 7.1 で `unstable/` プレフィックスが外れ(`typescript/async`・
   `typescript/ast/is`・`typescript/fs` など)、仮想ファイルシステムの API も作り直される(`API`
   コンストラクタに渡す `createVirtualFileSystem` から、`createSnapshot` にスナップショットごとに

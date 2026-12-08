@@ -170,9 +170,18 @@ failure comes back as a logged error, not a crash.
 - **Tests.** Fixture sources as strings → parse → assert findings, held to the
   repo's 100% line/function coverage bar; no new runtime dependency. ⚠️ Await a
   `lint` / `lintSource` promise directly — don't hand it to Bun's
-  `expect(...).rejects` / `.resolves`: the native server is driven over
-  child-process stdio, and that stalls while Bun's `expect` waits on the promise
-  (a plain `await`, which is what the CLI does, is unaffected).
+  `expect(...).rejects` / `.resolves`. The native server is driven over
+  child-process stdio, and a promise passed to Bun's `expect` can stall: the CLI
+  `run(["lint"])` test did every time, and `.resolves` stalled after an earlier
+  session in the same process, though not in every arrangement. The root cause
+  is not identified. A plain `await` (what the CLI does) has never stalled, in or
+  out of `bun test`.
+- **Known limitation: no timeout.** A native server that crashes or cannot start
+  rejects, and `lint()` reports it in `logs`; one that stays alive but never
+  answers would leave `kanabun lint` waiting (in CI, until the job timeout).
+  Bounding it needs a way to kill the server's child process, which the client
+  only holds privately — a follow-up. The server's stderr is inherited, so a
+  native crash prints its trace to the terminal.
 - **TS 7 (native) outlook.** TS 7.1 drops the `unstable/` prefix
   (`typescript/async`, `typescript/ast/is`, `typescript/fs`, …) and reshapes the
   virtual-filesystem API (a per-snapshot `createFileSystem(...)` passed to

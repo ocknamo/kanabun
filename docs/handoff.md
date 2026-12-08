@@ -141,7 +141,8 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
   - **非ブロッキングの `typecheck-next` canary(`@typescript/native-preview` の tsgo)は削除**。役目(GA へ向けた乖離の早期検知)は本線 `verify` が TS 7 を直接回すことで達成。
   - **⚠️ TS 7 には in-process のコンパイラ API が無い**(`import("typescript")` の `.` は `lib/version.cjs` のみ)。パーサはネイティブバイナリ内で、サーバー API 経由でしか使えない。`kanabun lint` は `typescript/unstable/async` の `API` に仮想 FS(`typescript/unstable/fs` の `createVirtualFileSystem`)でソースを渡し、返った `SourceFile` を `typescript/unstable/ast/is` のガードで走査する形に移植済み(走査ロジック自体は不変)。`lint()` は対象ファイルを 1 スナップショットにまとめ、サーバー起動は 1 回。`noLib`/`noResolve` で純粋な構文解析に限定。
   - **⚠️ sync API(`typescript/unstable/sync`)は Bun で動かない** ── 通信路が Node 内部の `stdout._handle.fd` を読むため。**async API は Bun 1.3.11 / 1.4.4 とも動く**。(2026-07 の初回調査では sync API しか試さず「サーバー API は Bun で動かない」と誤認し、一時は lint を停止する方針だった。)
-  - **⚠️ テストでは lint の Promise を Bun の `expect(...).rejects` / `.resolves` に渡さないこと** ── ネイティブサーバーとの子プロセス stdio が、`expect` が Promise を待つ間止まりハングする(テストがタイムアウトし、Go 側が `context canceled` で panic を吐く)。通常の `await` は `bun test` 内外とも問題なし。`cli.spec.ts` の lint テストは `run(...).then(() => undefined, e => e)` で受けている。
+  - **⚠️ テストでは lint の Promise を Bun の `expect(...).rejects` / `.resolves` に渡さないこと** ── 止まることがある(テストがタイムアウトし、kill 時に Go 側が `context canceled` で panic を吐く)。再現条件:CLI の `run(["lint"])` を `expect().rejects` に渡すと毎回、`.resolves` は同一プロセスで先にセッションがあると止まる。ただし全パターンではなく、単純な子プロセス・`setImmediate`・動的 import の最小例では再現せず、**根本原因は未特定**。通常の `await` は `bun test` 内外とも一度も止まっていない(外で40回・内で90回連続)。`cli.spec.ts` の lint テストは `run(...).then(() => undefined, e => e)` で受けている。
+  - **既知の制約:lint のサーバー呼び出しにタイムアウトが無い**。クラッシュ・起動失敗は reject → `logs` に出るが、生きたまま無応答だと待ち続ける。子プロセスを kill する手段がクライアントの private にしか無いため、フォローアップ。
   - **フォローアップ**:TS 7.1(現在 RC)で `unstable/` が外れ(`typescript/async` 等)、仮想 FS API も作り直される(`createSnapshot` に渡す `createFileSystem(...)`)。7.1 GA で固定版を上げる際は `lint.ts` の読み込み・パース部分だけ直す。詳細は `docs/dx.md` §4。
 
 - **`@kanabun/testing`(今セッション・Phase 8)**:

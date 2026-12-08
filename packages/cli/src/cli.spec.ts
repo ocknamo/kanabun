@@ -172,9 +172,10 @@ describe("run", () => {
       await writeFile(join(dir, "bad.tsx"), "const A = () => <div>{count()}</div>;");
       process.chdir(dir);
       // Await the rejection directly rather than via `expect(...).rejects`: `lint`
-      // drives TypeScript 7's native server over child-process stdio, and that
-      // stalls when the promise is handed to Bun's `expect().rejects`/`.resolves`
-      // (plain `await` is unaffected — and is what the CLI itself does).
+      // drives TypeScript 7's native server over child-process stdio, and handing
+      // such a promise to Bun's `expect().rejects`/`.resolves` can stall it (this
+      // test did, every time; root cause not identified). A plain `await` — what
+      // the CLI itself does — has never stalled.
       const error = await run(["lint"]).then(
         () => undefined,
         (e: unknown) => e,

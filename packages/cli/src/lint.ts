@@ -123,8 +123,8 @@ function isAccessorLikeCallee(is: typeof AstGuards, callee: Expression): boolean
 /**
  * True when `error` is the module-resolution failure the `typescript` imports
  * raise when the dev dependency isn't installed — or is older than 7, which has
- * no `typescript/unstable/*` entry points (Bun reports both the same way). `@kanabun/cli` doesn't depend
- * on TypeScript itself (it's a dev-only dep), so a consumer can genuinely hit
+ * no `typescript/unstable/*` entry points (Bun reports both the same way).
+ * `@kanabun/cli` doesn't depend on TypeScript itself (it's a dev-only dep), so a consumer can genuinely hit
  * this — worth a tailored hint instead of a raw resolver error.
  *
  * Keyed off the `code` (`*MODULE_NOT_FOUND`) plus a `typescript`-specific message
@@ -174,6 +174,11 @@ const VIRTUAL_ROOT = "/kanabun-lint";
  * under a synthetic name (labels are applied by the caller), and the project is
  * configured for pure syntax: no default lib, no import resolution, so nothing
  * outside the given strings is read. The server is always closed afterwards.
+ *
+ * Known limitation: no timeout. A server that crashes or fails to start rejects
+ * (and `lint()` logs it), but one that stays alive without answering would leave
+ * the call pending — and killing it needs the client's private child handle, so
+ * a bounded wait is a follow-up (see docs/dx.md §4).
  */
 async function parseSources(
   ts: TypeScriptParser,
@@ -187,7 +192,9 @@ async function parseSources(
       files: names,
     }),
   };
-  names.forEach((name, i) => (files[name] = sources[i]!));
+  // Drop a leading byte-order mark: the server counts it as a character, which
+  // would shift every reported column (and the quoted callee) on that line.
+  names.forEach((name, i) => (files[name] = sources[i]!.replace(/^\uFEFF/, "")));
 
   const api = new ts.API({ cwd: VIRTUAL_ROOT, fs: ts.createVirtualFileSystem(files) });
   try {

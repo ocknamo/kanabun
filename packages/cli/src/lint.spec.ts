@@ -139,6 +139,12 @@ describe("lintSource — reactive-call-in-jsx", () => {
     ]);
   });
 
+  test("ignores a leading byte-order mark when reporting the position", async () => {
+    const [finding] = await lintSource("\uFEFFconst A = () => <div>{count()}</div>;");
+    expect(finding!.column).toBe(23);
+    expect(finding!.message).toContain("`count()`");
+  });
+
   test("reports 1-based line and column at the call", async () => {
     const [finding] = await lintSource("\n  <div>{count()}</div>;", "x.tsx");
     expect(finding!.file).toBe("x.tsx");
@@ -242,6 +248,34 @@ describe("lint — filesystem", () => {
     expect(result.logs).toEqual([]);
     expect(result.findings.length).toBe(1);
     expect(result.findings[0]!.file).toBe("bad.tsx");
+  });
+
+  test("keeps each finding with its own file when one session parses many", async () => {
+    // All matched files go through a single native-server parse; every finding
+    // must still carry the label, line and callee of the file it came from.
+    const dir = join(await dirsP, "batch");
+    await mkdir(join(dir, "sub"), { recursive: true });
+    const files: Record<string, string> = {
+      "a.tsx": "const A = () => <div>{alpha()}</div>;",
+      "b.tsx": "\nconst B = () => <p>{beta()}</p>;",
+      "clean.tsx": "const C = () => <div>{gamma}</div>;",
+      "sub/c.tsx": "\n\nconst D = () => <i>{delta()}{eps()}</i>;",
+    };
+    for (const [name, source] of Object.entries(files)) {
+      await writeFile(join(dir, name), source);
+    }
+
+    const result = await lint({ cwd: dir });
+    expect(result.logs).toEqual([]);
+    const seen = result.findings
+      .map((f) => `${f.file}:${f.line}:${f.column}:${/`(\w+)\(\)`/.exec(f.message)![1]}`)
+      .sort();
+    expect(seen).toEqual([
+      "a.tsx:1:23:alpha",
+      "b.tsx:2:21:beta",
+      "sub/c.tsx:3:21:delta",
+      "sub/c.tsx:3:30:eps",
+    ]);
   });
 
   test("returns success on a clean tree", async () => {
