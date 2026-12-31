@@ -123,7 +123,8 @@ kanabun lint "src/**/*.tsx"  # explicit globs
 
 It flags the reactive-position call (`{count()}` → suggests `{count}` /
 `{() => …}`), reporting `file:line:col  rule  message` and exiting non-zero on
-findings (a CI gate). Like `build`/`generate` it never throws — an internal
+findings (a CI gate). A path or glob you name that matches no file also fails, so
+a typo can't pass as "clean". Like `build`/`generate` it never throws — an internal
 failure comes back as a logged error, not a crash.
 
 ### Implementation

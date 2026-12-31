@@ -109,8 +109,9 @@ kanabun lint "src/**/*.tsx"  # glob を明示
 ```
 
 リアクティブ位置での呼び出し(`{count()}` → `{count}` / `{() => …}` を提案)を指摘し、
-`file:line:col  rule  message` を報告して検出時は非ゼロ終了(CI ゲート)。`build`/`generate`
-同様 never-throw ── 内部失敗はクラッシュせずログとして返ります。
+`file:line:col  rule  message` を報告して検出時は非ゼロ終了(CI ゲート)。明示したパスや glob がどのファイルにも
+一致しないときも失敗するので、打ち間違いが「問題なし」として通ることはありません。
+`build`/`generate` 同様 never-throw ── 内部失敗はクラッシュせずログとして返ります。
 
 ### 実装
 
