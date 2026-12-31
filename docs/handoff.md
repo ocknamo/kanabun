@@ -48,7 +48,7 @@ Phase 6 のルーター・**ネストルーティング**・**相対 `<Link>` hr
   - **状態保持 HMR** ── コンパイラ無しでは到達不可(非CSS編集は全リロードのまま)。
   - **Phase 7** ── **エコシステムプリミティブ(`lazy`・`<Portal>`・`<Dynamic>`・`<Head>`/`<Title>`)+ アイランドのコア(`<Island>`・`registerIsland`・`hydrateIslands`)は完了**(上記 §1、設計は `decisions.md`「Ecosystem primitives (Phase 7)」「Islands / partial hydration」)。アイランド単位のバンドル分割(`buildIslands` + `hydrateIslandsLazy`)、**自前 linter(`kanabun lint`)**、**dev オーバーレイ**も**完了**。
   - **Phase 8** ── 重量級エコシステム(Phase 7 から先送り)。**`@kanabun/testing` は完了、フォローアップ Stage 1+2(ヘルパー吸収・二層クエリ API)も完了**(下記 §「@kanabun/testing」)。残り: **SSR ストリーミング(`renderToStream`)**(eager 同期とは別の非同期描画経路 + チャンク縫合クライアントが要る)/ **リアクティブ store(`createStore`)**(プロキシベースのネスト store・パス単位細粒度更新)。いずれも大物。
-  - **バージョニング/リリース戦略** ── `@kanabun/core`・`@kanabun/cli`・`@kanabun/router`・`@kanabun/testing` はすべて npm 公開済み(0.0.2)。バージョンは全パッケージ揃えて上げる。
+  - **バージョニング/リリース戦略** ── `@kanabun/core`・`@kanabun/cli`・`@kanabun/router`・`@kanabun/testing` はすべて npm 公開済み。バージョンは全パッケージ揃えて上げる。
   - **SSG 動的パラメータ**(`getStaticPaths` + ビルド時データ焼き込み)── Phase 6(SSG)の follow-up(`roadmap.md:76` / `decisions.md`)。
   - 軽微: dev サーバの `realpath` 二重 stat / `parseArgs` の `--a --b` 挙動 / router の VRT ベースライン commit(note のみ)。
 
