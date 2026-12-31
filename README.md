@@ -12,12 +12,12 @@
 > A Svelte-flavoured frontend framework built on **Bun + TypeScript**, with
 > **zero runtime dependencies**.
 
-The pitch: the "change a variable and the UI just follows" feeling of Svelte,
-but compiled down to plain browser JS so your users' app carries no framework
-runtime baggage. The only tools kanabun itself leans on are Bun (for the dev
-experience) and TypeScript (for types) — nothing ships to the browser except
-standard JS, and the development setup stays minimal too (one type-only dev
-dependency; see [below](#dependencies--minimal-by-design)).
+The pitch: the "change a value and the UI just follows" feeling of Svelte, with
+**no compiler and no virtual DOM** — a small signals runtime, written in standard
+JS, updates only what changed. The only tools kanabun itself leans on are Bun
+(for the dev experience) and TypeScript (for types), and the development setup
+stays minimal too (two pinned dev dependencies; see
+[below](#dependencies--minimal-by-design)).
 
 **Status:** early but usable. Reactive core, JSX runtime + `render`, control
 flow (`<Show>` / `<For>` keyed), DX primitives (`onMount`, `mergeProps`,
@@ -36,8 +36,16 @@ flow (`<Show>` / `<For>` keyed), DX primitives (`onMount`, `mergeProps`,
 
 **Prerequisite:** [Install Bun](https://bun.sh/docs/installation)
 
-Everything below runs from a clone of this repo — the packages aren't published
-to npm yet (see the [roadmap](docs/roadmap.md)).
+Scaffold a new app from npm:
+
+```sh
+bunx @kanabun/cli create my-app
+cd my-app
+bun install
+bun run dev
+```
+
+To work on kanabun itself, or to run the examples, clone this repo:
 
 ```sh
 bun install            # installs only @types/bun + typescript (dev-only)
@@ -52,12 +60,6 @@ bun packages/cli/bin/kanabun.ts dev   examples/todomvc/index.html
 
 # production bundle
 bun packages/cli/bin/kanabun.ts build examples/counter/index.html --outdir dist
-```
-
-Scaffold a new app (the intended `kanabun create` workflow):
-
-```sh
-bun packages/cli/bin/kanabun.ts create my-app
 ```
 
 A minimal component:
@@ -82,10 +84,10 @@ render(() => <Counter />, document.getElementById("app")!);
 ## Why
 
 Signals give you Svelte-like ergonomics without a virtual DOM or a diff
-algorithm — you update only what changed. By leaning on **JSX** for templates
-(a later phase), the heavy lifting of type-checking and editor support is
-handed entirely to TypeScript, so there's no custom DSL, no LSP to build. That
-keeps kanabun's own compiler small and its core dependency-free.
+algorithm — you update only what changed. By leaning on **JSX** for templates,
+the heavy lifting of type-checking and editor support is handed entirely to
+TypeScript, so there's no custom DSL, no LSP to build. That is how kanabun does
+without a compiler of its own, and keeps its core dependency-free.
 
 See [`docs/decisions.md`](docs/decisions.md) ([日本語](docs/decisions.ja.md)) for
 the design rationale and the trade-offs that were considered and rejected.
@@ -612,10 +614,11 @@ Phases 0–5 are done (TodoMVC runs; CLI works), Phase 6 ships a router
 (`@kanabun/router`), error boundaries, dev-time warnings, SSR/hydration, async /
 Suspense, and SSG (`kanabun generate`), and Phase 7 adds the ecosystem
 primitives (`lazy`, `<Portal>`, `<Dynamic>`, `<Head>` / `<Title>`), islands
-(`<Island>` / `registerIsland` / `hydrateIslands`), and the per-island bundle split
-(`buildIslands` + `hydrateIslandsLazy`). What's left — authoring tooling
-(`kanabun lint`, dev overlay) and stateful HMR — and the open design decisions are
-tracked in
+(`<Island>` / `registerIsland` / `hydrateIslands`), the per-island bundle split
+(`buildIslands` + `hydrateIslandsLazy`), and authoring tooling (`kanabun lint`,
+dev overlay). What's left — SSR streaming (`renderToStream`), a reactive store
+(`createStore`), and stateful HMR (out of reach without a compiler) — and the open
+design decisions are tracked in
 [`docs/roadmap.md`](docs/roadmap.md) ([日本語](docs/roadmap.ja.md)).
 
 Because there's no compiler, mistake-catching leans on three layers — typed

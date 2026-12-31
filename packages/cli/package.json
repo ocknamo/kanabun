@@ -1,6 +1,6 @@
 {
   "name": "@kanabun/cli",
-  "version": "0.0.2",
+  "version": "0.0.3",
   "description": "CLI (create/dev/build) for kanabun, powered by Bun.",
   "type": "module",
   "license": "MIT",

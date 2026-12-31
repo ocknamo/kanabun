@@ -8,6 +8,15 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
+import { version } from "../package.json";
+
+/**
+ * Range written for the `@kanabun/*` packages in a scaffolded project. The
+ * packages are released in lockstep, so the CLI's own version is the right one
+ * for all of them. (A hard-coded `^0.0.0` would pin apps to exactly 0.0.0 —
+ * a caret range on a 0.0.x version matches only that one patch.)
+ */
+const KANABUN_RANGE = `^${version}`;
 
 export interface CreateOptions {
   /** Directory to create the project under. Defaults to `process.cwd()`. */
@@ -28,8 +37,8 @@ export function templateFiles(name: string): Record<string, string> {
             dev: "kanabun dev",
             build: "kanabun build",
           },
-          dependencies: { "@kanabun/core": "^0.0.0" },
-          devDependencies: { "@kanabun/cli": "^0.0.0", "@types/bun": "latest" },
+          dependencies: { "@kanabun/core": KANABUN_RANGE },
+          devDependencies: { "@kanabun/cli": KANABUN_RANGE, "@types/bun": "latest" },
         },
         null,
         2,

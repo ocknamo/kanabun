@@ -4,6 +4,8 @@ import { mkdtemp, rm, readFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import cliPkg from "../package.json";
+import corePkg from "../../core/package.json";
 
 let dir: string;
 beforeEach(async () => {
@@ -39,6 +41,15 @@ describe("create", () => {
 
     const tsconfig = JSON.parse(await readFile(join(projectDir, "tsconfig.json"), "utf8"));
     expect(tsconfig.compilerOptions.jsxImportSource).toBe("@kanabun/core");
+  });
+
+  test("depends on the @kanabun/* version this CLI was released with", () => {
+    const pkg = JSON.parse(templateFiles("app")["package.json"]!);
+    expect(pkg.dependencies["@kanabun/core"]).toBe(`^${corePkg.version}`);
+    expect(pkg.devDependencies["@kanabun/cli"]).toBe(`^${cliPkg.version}`);
+    // The range is derived from the CLI's version alone, which only holds while
+    // the packages are bumped together.
+    expect(corePkg.version).toBe(cliPkg.version);
   });
 
   test("uses the directory basename as the project name", async () => {

@@ -211,13 +211,16 @@ describe("formatFindings", () => {
 });
 
 describe("lintFailureMessage", () => {
-  test("shows an internal failure's logs, else the problem count", async () => {
+  test("shows the logs, the problem count, or both", async () => {
     expect(lintFailureMessage({ success: false, findings: [], logs: ["a", "b"] })).toBe(
       "kanabun: lint reported problems.\na\nb",
     );
     const findings = await lintSource("const A = () => <div>{count()}</div>;", "a.tsx");
     expect(lintFailureMessage({ success: false, findings, logs: [] })).toBe(
       "kanabun: lint reported problems. 1 problem(s) found.",
+    );
+    expect(lintFailureMessage({ success: false, findings, logs: ["a"] })).toBe(
+      "kanabun: lint reported problems. 1 problem(s) found.\na",
     );
   });
 });
@@ -270,6 +273,59 @@ describe("lint — filesystem", () => {
     await writeFile(join(dir, "x.tsx"), "const A = () => <div>{count()}</div>;");
     const result = await lint({ cwd: dir, globs: ["**/*.tsx", "x.tsx"] });
     expect(result.findings.length).toBe(1);
+  });
+
+  test("lints a file given by absolute path", async () => {
+    const dir = join(await dirsP, "absolute");
+    await mkdir(dir, { recursive: true });
+    const file = join(dir, "x.tsx");
+    await writeFile(file, "const A = () => <div>{count()}</div>;");
+    const result = await lint({ cwd: dir, globs: [file] });
+    expect(result.logs).toEqual([]);
+    expect(result.findings.map((f) => f.file)).toEqual(["x.tsx"]);
+    // A relative entry naming the same file must not report it twice.
+    const both = await lint({ cwd: dir, globs: [file, "x.tsx"] });
+    expect(both.findings.length).toBe(1);
+  });
+
+  test("takes an existing path literally, even with glob characters", async () => {
+    const dir = join(await dirsP, "brackets");
+    await mkdir(dir, { recursive: true });
+    await writeFile(join(dir, "[id].tsx"), "const A = () => <div>{count()}</div>;");
+    const result = await lint({ cwd: dir, globs: ["[id].tsx"] });
+    expect(result.findings.map((f) => f.file)).toEqual(["[id].tsx"]);
+  });
+
+  test("fails when an explicit entry matches nothing, still linting the rest", async () => {
+    const dir = join(await dirsP, "unmatched");
+    await mkdir(join(dir, "src"), { recursive: true });
+    await writeFile(join(dir, "x.tsx"), "const A = () => <div>{count()}</div>;");
+    // A typo and a directory: neither names a file to lint.
+    const result = await lint({ cwd: dir, globs: ["typo.tsx", "src", "x.tsx"] });
+    expect(result.success).toBe(false);
+    expect(result.logs.length).toBe(2);
+    expect(result.logs[0]).toStartWith("no files matched: typo.tsx ");
+    expect(result.logs[1]).toStartWith("no files matched: src ");
+    expect(result.findings.length).toBe(1);
+  });
+
+  test("fails when explicit entries match only node_modules", async () => {
+    const dir = join(await dirsP, "only-deps");
+    await mkdir(join(dir, "node_modules"), { recursive: true });
+    await writeFile(join(dir, "node_modules", "dep.tsx"), "export {};");
+    const dep = "node_modules/dep.tsx";
+    const result = await lint({ cwd: dir, globs: [dep] });
+    expect(result.success).toBe(false);
+    expect(result.logs).toEqual(["nothing to lint: only node_modules files matched"]);
+    // Next to a real source (e.g. a shell-expanded glob) it is just skipped.
+    await writeFile(join(dir, "app.tsx"), "const B = () => <div>{count}</div>;");
+    expect((await lint({ cwd: dir, globs: [dep, "app.tsx"] })).success).toBe(true);
+  });
+
+  test("a project with no .tsx is clean under the default glob", async () => {
+    const dir = join(await dirsP, "empty");
+    await mkdir(dir, { recursive: true });
+    expect(await lint({ cwd: dir })).toEqual({ success: true, findings: [], logs: [] });
   });
 
   test("never throws — a bad cwd is reported in logs", async () => {

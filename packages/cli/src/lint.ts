@@ -40,7 +40,11 @@ export interface LintFinding {
 }
 
 export interface LintOptions {
-  /** File globs (or paths) to lint. Defaults to `["**\/*.tsx"]`. */
+  /**
+   * File globs (or paths, relative or absolute) to lint. Defaults to
+   * `["**\/*.tsx"]`. An explicit entry that matches no file is an error: a check
+   * that looked at nothing must not report "clean".
+   */
   globs?: string[];
   /** Directory globs are resolved against. Defaults to the current directory. */
   cwd?: string;
@@ -51,7 +55,7 @@ export interface LintResult {
   success: boolean;
   /** Every problem found, in file/scan order. */
   findings: LintFinding[];
-  /** Internal error messages (bad cwd, parser load failure, …). Not findings. */
+  /** Error messages (bad cwd, unmatched path, parser load failure, …). Not findings. */
   logs: string[];
 }
 
@@ -226,6 +230,18 @@ function collectFindings(
 }
 
 /**
+ * Expand one `globs` entry to absolute file paths. An entry naming an existing
+ * file is taken literally rather than as a pattern: `Bun.Glob` doesn't match a
+ * wildcard-free absolute path, and would read the brackets of a real file name
+ * like `[id].tsx` as a character class.
+ */
+async function matchFiles(pattern: string, cwd: string): Promise<string[]> {
+  const literal = resolve(cwd, pattern);
+  if (await Bun.file(literal).exists()) return [literal];
+  return Array.fromAsync(new Bun.Glob(pattern).scan({ cwd, absolute: true }));
+}
+
+/**
  * Lint every file matched by `globs` and collect their findings. Never throws:
  * an internal failure (an unreadable cwd, a parser that won't load) comes back
  * as `success: false` with the reason in `logs`, mirroring {@link build} /
@@ -236,11 +252,16 @@ export async function lint(options: LintOptions = {}): Promise<LintResult> {
   const cwd = resolve(options.cwd ?? ".");
   const globs = options.globs ?? ["**/*.tsx"];
   const findings: LintFinding[] = [];
+  const logs: string[] = [];
   try {
     const seen = new Set<string>();
     for (const pattern of globs) {
-      const glob = new Bun.Glob(pattern);
-      for await (const match of glob.scan({ cwd, absolute: true })) {
+      const matches = await matchFiles(pattern, cwd);
+      // Only for entries the caller asked for: a project with no .tsx is clean.
+      if (matches.length === 0 && options.globs) {
+        logs.push(`no files matched: ${pattern} (pass a file or a glob like "src/**/*.tsx")`);
+      }
+      for (const match of matches) {
         // node_modules is third-party; never lint it.
         if (match.includes("/node_modules/") || seen.has(match)) continue;
         seen.add(match);
@@ -249,9 +270,14 @@ export async function lint(options: LintOptions = {}): Promise<LintResult> {
         for (const f of await lintSource(source, rel)) findings.push(f);
       }
     }
-    return { success: findings.length === 0, findings, logs: [] };
+    // Skipping node_modules is fine alongside real sources (a shell-expanded
+    // glob lists both), but not when it leaves nothing that was checked.
+    if (options.globs?.length && seen.size === 0 && logs.length === 0) {
+      logs.push("nothing to lint: only node_modules files matched");
+    }
+    return { success: findings.length === 0 && logs.length === 0, findings, logs };
   } catch (error) {
-    return { success: false, findings, logs: errorMessages(error) };
+    return { success: false, findings, logs: [...logs, ...errorMessages(error)] };
   }
 }
 
@@ -263,13 +289,12 @@ export function formatFindings(findings: LintFinding[]): string {
 }
 
 /**
- * The CLI's error for a failed run. An internal failure (logs) and lint problems
- * share the same non-zero exit but need different detail.
+ * The CLI's error for a failed run. Errors (logs) and lint problems share the
+ * same non-zero exit but need different detail; a run can have both.
  */
 export function lintFailureMessage(result: LintResult): string {
-  const reason =
-    result.logs.length > 0
-      ? `\n${result.logs.join("\n")}`
-      : ` ${result.findings.length} problem(s) found.`;
-  return `kanabun: lint reported problems.${reason}`;
+  const { findings, logs } = result;
+  const count =
+    findings.length > 0 || logs.length === 0 ? ` ${findings.length} problem(s) found.` : "";
+  return [`kanabun: lint reported problems.${count}`, ...logs].join("\n");
 }
