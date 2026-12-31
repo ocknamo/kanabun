@@ -12,11 +12,11 @@
 > **Bun + TypeScript** だけで作る、Svelte ライクなフロントエンドフレームワーク。
 > **ランタイム依存はゼロ**。
 
-狙いは、Svelte の「変数を書き換えると UI が勝手に追従する」気持ちよさを、
-素のブラウザ JS にコンパイルして実現すること。利用者のアプリに余計なフレーム
-ワークランタイムが乗りません。kanabun 自身が頼るのは Bun(開発体験のため)と
-TypeScript(型のため)だけで、ブラウザに出るのは標準 JS のみ。開発環境も最小限に
-保っています(型専用の dev 依存が1つだけ。[下記参照](#依存はあえて最小限))。
+狙いは、Svelte の「値を書き換えると UI が勝手に追従する」気持ちよさを、
+**コンパイラも仮想 DOM もなしに**実現すること。標準 JS で書かれた小さな signals
+ランタイムが、変わった所だけを更新します。kanabun 自身が頼るのは Bun(開発体験の
+ため)と TypeScript(型のため)だけで、開発環境も最小限に保っています(固定版の dev
+依存が2つだけ。[下記参照](#依存はあえて最小限))。
 
 **状態:** 初期段階だが実用可能。リアクティブコア、JSX ランタイム + `render`、制御構文
 (`<Show>` / `<For>`、keyed)、DX プリミティブ(`onMount`、`mergeProps`、`splitProps`、
@@ -34,8 +34,16 @@ SSG(`kanabun generate`)、非同期データ(`resource` / `<Suspense>`)、エコ
 
 **前提:** [Bun をインストール](https://bun.sh/docs/installation)してください。
 
-以下はすべてこのリポジトリのクローンから実行します ── パッケージはまだ npm に未公開です
-([ロードマップ](docs/roadmap.ja.md)参照)。
+npm から新規アプリを生成:
+
+```sh
+bunx @kanabun/cli create my-app
+cd my-app
+bun install
+bun run dev
+```
+
+kanabun 自体の開発や、例の実行にはこのリポジトリをクローンします:
 
 ```sh
 bun install            # 入るのは @types/bun と typescript(開発用)のみ
@@ -50,12 +58,6 @@ bun packages/cli/bin/kanabun.ts dev   examples/todomvc/index.html
 
 # 本番バンドル
 bun packages/cli/bin/kanabun.ts build examples/counter/index.html --outdir dist
-```
-
-新規アプリの生成(意図する `kanabun create` ワークフロー):
-
-```sh
-bun packages/cli/bin/kanabun.ts create my-app
 ```
 
 最小のコンポーネント:
@@ -80,9 +82,9 @@ render(() => <Counter />, document.getElementById("app")!);
 ## なぜ
 
 signals は仮想 DOM も差分計算もなしに Svelte ライクな手触りを与えます
-(変わった所だけ更新)。テンプレートは将来 **JSX** に乗せることで、型チェックと
+(変わった所だけ更新)。テンプレートを **JSX** に乗せることで、型チェックと
 エディタ支援を丸ごと TypeScript に任せられます。独自 DSL も LSP も作りません。
-これにより kanabun 自身のコンパイラは小さく保たれ、コアは依存ゼロのままです。
+だから kanabun は自前のコンパイラを持たずに済み、コアも依存ゼロのままです。
 
 設計判断の根拠と、検討して却下した代替案は
 [`docs/decisions.ja.md`](docs/decisions.ja.md)([English](docs/decisions.md))を参照。
@@ -591,8 +593,10 @@ Phase 0〜5 は完了(TodoMVC 稼働、CLI 動作)。Phase 6 ではルーター(
 エラーバウンダリ、開発時警告、SSR/ハイドレーション、非同期 / Suspense、SSG
 (`kanabun generate`)を、Phase 7 ではエコシステムプリミティブ(`lazy`、`<Portal>`、
 `<Dynamic>`、`<Head>` / `<Title>`)、アイランド(`<Island>` / `registerIsland` /
-`hydrateIslands`)、アイランド単位のバンドル分割(`buildIslands` + `hydrateIslandsLazy`)を
-追加しました。残り ── 作成支援ツール(`kanabun lint`、dev オーバーレイ)、状態保持 HMR ── と
+`hydrateIslands`)、アイランド単位のバンドル分割(`buildIslands` + `hydrateIslandsLazy`)、作成支援ツール
+(`kanabun lint`、dev オーバーレイ)を追加しました。残り ── SSR ストリーミング
+(`renderToStream`)、リアクティブ store(`createStore`)、状態保持 HMR(コンパイラなしでは
+到達不可)── と
 未決の設計判断は
 [`docs/roadmap.ja.md`](docs/roadmap.ja.md)([English](docs/roadmap.md))で管理しています。
 

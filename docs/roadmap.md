@@ -322,9 +322,10 @@ primitive. None is required for the founding goal; all must hold the same bar
 > a compiler and the linter that would close that gap.
 
 ### Tooling & publishing
-- [ ] **Publish** `@kanabun/core` and `@kanabun/cli` to npm. Until then, the
-  `create`-scaffolded `package.json` references `^0.0.0` placeholders and the
-  quickstart runs from this repo.
+- [x] **Publish** the packages to npm. Done — `core`, `cli`, `router` and
+  `testing` are all published. A `create`-scaffolded `package.json` references
+  the version of the CLI that generated it (the packages are released in
+  lockstep), and the quickstart runs from npm.
 - [ ] Versioning / release strategy.
 
 > The in-house linter (`kanabun lint`) now lives in **Phase 7** (authoring
