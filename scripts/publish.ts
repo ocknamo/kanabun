@@ -233,6 +233,11 @@ async function pinInternalDeps(dir: string): Promise<() => Promise<void>> {
   };
 }
 
+// Ctrl+C reaches npm too, so let npm exit and fall through to the failure path
+// below. The default (dying on the spot) would skip restore() and leave the
+// pinned versions in package.json.
+process.on("SIGINT", () => {});
+
 for (const { dir, name } of sorted) {
   console.log(`Publishing ${name}...`);
   // restore() must run even on failure, so don't use run() here (it calls
@@ -244,6 +249,9 @@ for (const { dir, name } of sorted) {
     console.log(`\n$ ${cmd}`);
     const proc = Bun.spawn(["sh", "-c", cmd], {
       cwd: dir,
+      // npm only asks for 2FA when stdin is a TTY; without it, publishing from
+      // an account with 2FA fails with EOTP instead of prompting.
+      stdin: "inherit",
       stdout: "inherit",
       stderr: "inherit",
     });
