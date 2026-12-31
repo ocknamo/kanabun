@@ -12,6 +12,7 @@ import { generate } from "./generate";
 import { formatFindings, lint, lintFailureMessage } from "./lint";
 import { preview } from "./preview";
 import { serve, type SSRConfig, type SSRServer } from "./serve";
+import { version } from "../package.json";
 
 export { build } from "./build";
 export { create, templateFiles } from "./create";
@@ -30,8 +31,6 @@ export type { BuildIslandsOptions, BuildIslandsResult } from "./islands";
 export type { LintOptions, LintResult, LintFinding } from "./lint";
 export type { PreviewOptions, PreviewServer } from "./preview";
 export type { SSRConfig, ServeOptions, SSRServer } from "./serve";
-
-const VERSION = "0.0.0";
 
 const HELP = `kanabun — a Bun + TypeScript frontend framework
 
@@ -126,7 +125,7 @@ export async function run(argv: string[]): Promise<DevServer | SSRServer | undef
   const { command, positionals, flags } = parseArgs(argv);
 
   if (flags.version === true || flags.v === true || command === "version") {
-    console.log(VERSION);
+    console.log(version);
     return undefined;
   }
   if (

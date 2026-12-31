@@ -4,6 +4,7 @@ import { mkdtemp, readdir, rm, readFile, writeFile } from "node:fs/promises";
 import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import cliPkg from "../package.json";
 
 const root = resolve(import.meta.dir, "../../..");
 
@@ -61,7 +62,7 @@ async function capture(fn: () => Promise<unknown>): Promise<string> {
 
 describe("run", () => {
   test("--version prints the version", async () => {
-    expect(await capture(() => run(["--version"]))).toMatch(/\d+\.\d+\.\d+/);
+    expect(await capture(() => run(["--version"]))).toBe(cliPkg.version);
   });
 
   test("version command prints the version", async () => {
